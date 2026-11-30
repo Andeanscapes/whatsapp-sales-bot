@@ -1,4 +1,5 @@
 import { processMessage } from '../services/response-engine.js';
+import { commandCustomerKey } from './phone.js';
 import { sendText } from '../services/whatsapp-client.js';
 import { isWithinServiceWindow } from '../services/time-window-policy.js';
 import { bridgeMessages } from '../services/bridge-messages.js';
@@ -7,7 +8,7 @@ import type { CommandContext } from './index.js';
 const usage = 'Uso: /retryflow <telefono>';
 
 export async function retryflowHandler(ctx: CommandContext): Promise<string> {
-  const phone = ctx.args[0]?.replace(/\D/g, '');
+  const phone = commandCustomerKey(ctx.args[0]);
   if (!phone) return usage;
 
   if (!isWithinServiceWindow(ctx.repos, phone)) return bridgeMessages.serviceWindowClosed;

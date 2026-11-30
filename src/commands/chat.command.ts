@@ -1,4 +1,5 @@
 import { getLineByTelegramChat, isOwnerChat } from '../services/lead-routing.js';
+import { commandCustomerKey } from './phone.js';
 import { bridgeMessages } from '../services/bridge-messages.js';
 import { formatLeadCard, formatLeadHistory } from './lead-format.js';
 import { emitTranscript, formatTranscriptFooter, parseTurnLimit } from './transcript-blocks.js';
@@ -8,7 +9,7 @@ const DEFAULT_TURNS = 20;
 const MAX_TURNS = 40;
 
 export async function chatHandler(ctx: CommandContext): Promise<string> {
-  const phone = ctx.args[0]?.replace(/\D/g, '');
+  const phone = commandCustomerKey(ctx.args[0]);
   if (!phone) return bridgeMessages.bridgeUsage;
 
   const chatId = String(ctx.chatId);

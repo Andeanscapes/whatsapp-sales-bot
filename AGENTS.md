@@ -4,8 +4,11 @@
 
 - Remote: `git@github.com:andeanscapes01/whatsapp-sales-bot.git`
 - Branch: `main` (no `origin/main` yet — first push creates it)
-- Token/prod env file: `/etc/andean-whatsapp-bot.env` (never commit)
-- SQLite runtime path: `/var/lib/andean-whatsapp-bot/bot.sqlite`
+- Production: Vultr VPS (Ubuntu 24.04, Docker compose), runbook `docs/vps-migration.md`.
+  Moved off the Raspberry Pi on 2026-11-30 after its SD card failed.
+- Prod env file: `.env.prod` in the repo dir on the server (gitignored, `600`, never commit);
+  off-server backup credentials in `.env.backup` (`deploy/backup-to-r2.sh`, private R2 bucket)
+- SQLite runtime path: `/data/bot.sqlite` in the `andean-whatsapp-bot-data` Docker volume
 - Catalog and media publish to R2 only through `npm run media:push` then
   `npm run dynamic:push -- --target dev|prod` (`docs/skills-architecture.md`
   §Media and catalog sync). Placeholder photos (one site's photo reused for another)
@@ -15,7 +18,7 @@
 ## Architecture
 
 ```
-Mini PC (Fedora 44) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Cloud API
+VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Cloud API
                      ↓
          Repositories (SQLite via better-sqlite3)
                      ↓
@@ -40,6 +43,9 @@ Mini PC (Fedora 44) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Clo
    One budget-gated corrective LLM rewrite may run on an active inbound turn when
    the model omits the mandatory final question. The engine supplies no customer
    copy; it validates shape, retries at most once, then sends the model output unchanged.
+   The same single retry also runs when the reply carries a COP figure the calculator
+   cannot produce (invariant 18); that one case is a post-LLM guard: a persistent miss is
+   never sent.
    The final question is NOT mandatory on a POST-CTA turn, nor on a `T3b RESERVA
    PEDIDA` turn with no operational field missing: "¿cómo se reserva?" after price +
    date already answers the start-booking question, so the cue tells the model to ask
@@ -700,6 +706,32 @@ Mini PC (Fedora 44) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Clo
     - `/status` reports POSTs, messages, skips and reactions since the last restart.
       Counters are in-memory on purpose: persisting them adds a write to the hot inbound
       path to answer a question asked a few times a week.
+    - **A sender is `from` OR `from_user_id` (BSUID).** WhatsApp username adopters with
+      no recent contact arrive without `from` (Meta docs, 2026). Requiring it dropped
+      every such ad lead as `unparsable_message` (live 2026-11-29: ~32 Meta-reported
+      conversations, 8 stored). The phone wins when known (message or `contacts[]`);
+      `resolveCustomerKey` keeps one conversation per person through
+      `customer_identity_aliases` (a thread born under the BSUID keeps that key).
+      Outbound to a BSUID uses `recipient`, never `to`. A BSUID is never digit-stripped
+      (`commandCustomerKey`/`normalizeCommandPhone`) and never becomes an audience row;
+      the Meta export substitutes the aliased phone.
+    - **A discarded message item is quarantined, not only counted.** `system_errors`
+      keeps shape only (with `fields`: zod paths + key names, never values); the raw
+      item lives in `webhook_quarantine` (7-day retention, erased by `deleteCustomer`)
+      so `/replayskipped` can push it through `enqueueInboundMessages` after a fix.
+      Replay never re-answers a processed id and skips items older than 23h.
+      `WebhookSkip` stays PII-free: quarantined items travel in a separate array.
+    - **A turn never fails silently.** Anything escaping the turn writes
+      `webhook_turn` and pages the owner with a ready `/retryflow`; a turn past
+      `TURN_DEADLINE_MS` writes `webhook_turn_timeout` and releases its customer's
+      queue. The unanswered-inbound watchdog (`reliability-monitor.ts`, every 5 min,
+      10 min grace, 24h lookback, bot-mode only) pages the owner and **never** writes
+      to a customer, so it is not an outbound path (invariant 10). Timer callbacks
+      must `.catch`: an unhandled rejection exits the process.
+    - **Errors are readable from Telegram.** `/errors [tipo] [horas]` (owner, plain
+      text, capped under Telegram's 4096) and the `/status` 24h error summary. The
+      startup notice reports the last critical error of the previous process and a
+      crash loop (3 boots in 15 min, `boot_history` in `bot_config`).
 
 ### Multi-Agent Guardrails
 
@@ -710,6 +742,23 @@ Mini PC (Fedora 44) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Clo
 - Never use `any`. Never weaken existing zod/HMAC/pino-redact configs.
 - Never log `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY`, `ADMIN_SECRET`, `WHATSAPP_APP_SECRET`, or `TELEGRAM_BOT_TOKEN`.
 - Bind Fastify to `127.0.0.1` only. No external port binding.
+
+18. **Every COP figure the customer sees comes from the calculator** (P0 2026-11-26).
+    Live 2.6.0 quoted PRIME Chivor for 3 and 4 as 1.440.000 and 1.920.000 / 3.620.000
+    (BASIC's solo rate × N) because `price_given_at` suppressed QUOTE LOCK, the counts
+    were not extracted, and `logQuoteMismatch` only logged.
+    - Owner rule, all plans and sites: 1 = individual, 2 = couple total, 3–10 = couple ÷ 2
+      × N (`couple_half_from_three`, `maxQuotedPeople: 10`). Capacity is not price: above
+      `maxGroupSizePerDate` the team still validates the date. Transport is per vehicle.
+    - `quote-guard.ts` binds each figure to the plan and group size its sentence names.
+      A miss gets the single corrective retry (fresh QUOTE LOCK + `CORRECCION PRECIO`);
+      a persistent miss sends `aiFailureQualified`, alerts `quote_mismatch_blocked` and
+      records no price state. Never downgrade it back to log-only.
+    - A what-if size ("¿cuánto para 3?", "¿y si somos 4?", "solo o pareja", "una o dos
+      parejas") gets its own QUOTE LOCK and is never stored; a declared change ("al final
+      somos 4") replaces the group and, through `quote_key`, re-opens QUOTE LOCK.
+    - The local 4x4 every plan includes is never the Bogotá vehicle.
+    - `/payment` never re-sends a pending link that no longer matches the current quote.
 
 ## Implementation phases (do in order)
 

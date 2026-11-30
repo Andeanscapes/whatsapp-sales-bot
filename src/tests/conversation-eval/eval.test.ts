@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { getSkills, loadSkills } from '../../services/skill-loader.js';
@@ -36,6 +36,17 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const scenariosDir = join(__dirname, 'scenarios');
 
 beforeAll(() => loadSkills());
+
+// The mocked pack reads the frozen CI fixture, whose published dates expire with the
+// real clock (2026-11-28 turned "unpublished" on 2026-11-29). Pin today to a day the
+// fixture still covers; published dates are filtered when read, not when skills load.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2026-11-27T15:00:00Z'));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 type RunContext = ReturnType<typeof createRunContext>;
 type ActiveExperience = ReturnType<typeof getActiveExperience>;

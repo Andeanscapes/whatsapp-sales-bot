@@ -1,8 +1,9 @@
 import { bridgeMessages } from '../services/bridge-messages.js';
+import { commandCustomerKey } from './phone.js';
 import type { CommandContext } from './index.js';
 
 export async function stopbotHandler(ctx: CommandContext): Promise<string> {
-  const phone = ctx.args[0]?.replace(/\D/g, '');
+  const phone = commandCustomerKey(ctx.args[0]);
   if (!phone) return bridgeMessages.stopbotUsage;
 
   const conv = ctx.repos.conversation.getByPhone(phone);

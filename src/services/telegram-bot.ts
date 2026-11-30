@@ -36,6 +36,8 @@ import { followupRevokeHandler } from '../commands/followup-revoke.command.js';
 import { followupRetryHandler } from '../commands/followup-retry.command.js';
 import { followupStatusHandler } from '../commands/followup-status.command.js';
 import { followupDigestHandler } from '../commands/followup-digest.command.js';
+import { errorsHandler } from '../commands/errors.command.js';
+import { replayskippedHandler } from '../commands/replayskipped.command.js';
 import { isAllowedTelegramChat, isBridgeTelegramChat, isOwnerChat } from './lead-routing.js';
 import { sendBridgeReply, sendBridgeMedia } from './bridge-service.js';
 import { bridgeMessages } from './bridge-messages.js';
@@ -927,6 +929,22 @@ export function registerCommands(): void {
     description: 'Version desplegada de la app',
     usage: '',
     handler: versionHandler,
+  });
+
+  registerCommand({
+    name: 'errors',
+    description: 'Errores recientes del bot (system_errors)',
+    usage: '[tipo] [horas]',
+    ownerOnly: true,
+    handler: errorsHandler,
+  });
+
+  registerCommand({
+    name: 'replayskipped',
+    description: 'Reprocesar mensajes descartados por el webhook (vista previa; confirm para ejecutar)',
+    usage: '[confirm]',
+    ownerOnly: true,
+    handler: replayskippedHandler,
   });
 
   registerCommand({

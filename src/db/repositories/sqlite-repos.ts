@@ -25,6 +25,11 @@ import type {
   StoredMessage,
   RecentMessage,
   SystemErrorRepository,
+  SystemErrorRow,
+  UnansweredInbound,
+  IdentityAliasRepository,
+  WebhookQuarantineRepository,
+  WebhookQuarantineRow,
   CustomerDataRepository,
   TranscriptRepository,
   TranscriptRecord,
@@ -83,7 +88,7 @@ const ALLOWED_CONVERSATION_COLUMNS = new Set([
   'collected_adults', 'collected_children', 'collected_child_ages_json', 'collected_travel_origin',
   'free_entry_detected', 'ad_referral_json', 'entry_marker', 'entry_temperature', 'entry_marker_at',
   'hot_alert_sent_at', 'urgent_alert_sent_at',
-  'price_given_at', 'quote_fingerprint', 'soft_closed_at',
+  'price_given_at', 'quote_fingerprint', 'quote_key', 'soft_closed_at',
   'sales_phase', 'lead_intent',
   'assigned_line_id', 'assigned_agent_chat', 'conversation_mode',
   'converted_at', 'gallery_nudged_at',
@@ -334,11 +339,13 @@ export class SqliteConversationRepo implements ConversationRepository {
 
   listMetaAudienceLeads(): MetaAudienceLead[] {
     const rows = this.db.prepare(
-      `SELECT customer_phone, collected_name
-       FROM conversations
-       WHERE converted_at IS NULL
-         AND opt_out_at IS NULL
-         AND ad_referral_json IS NOT NULL
+      // A conversation keyed by a BSUID exports the phone Meta later revealed for it.
+      `SELECT COALESCE(a.phone, c.customer_phone) AS customer_phone, c.collected_name
+       FROM conversations c
+       LEFT JOIN customer_identity_aliases a ON a.bsuid = c.customer_phone
+       WHERE c.converted_at IS NULL
+         AND c.opt_out_at IS NULL
+         AND c.ad_referral_json IS NOT NULL
        ORDER BY customer_phone ASC`
     ).all() as Array<{ customer_phone: string; collected_name: string | null }>;
     return rows.map(row => ({ customerPhone: row.customer_phone, collectedName: row.collected_name }));
@@ -456,7 +463,7 @@ export class SqliteConversationRepo implements ConversationRepository {
   }
 
   clearPriceQuote(phone: string): void {
-    this.db.prepare('UPDATE conversations SET price_given_at = NULL, quote_fingerprint = NULL WHERE customer_phone = ?').run(phone);
+    this.db.prepare('UPDATE conversations SET price_given_at = NULL, quote_fingerprint = NULL, quote_key = NULL WHERE customer_phone = ?').run(phone);
   }
 
   getLeadScore(phone: string): number {
@@ -505,7 +512,7 @@ export class SqliteConversationRepo implements ConversationRepository {
   clearRetiredPlan(phone: string): void {
     this.db.prepare(
       `UPDATE conversations
-       SET collected_plan = NULL, price_given_at = NULL, quote_fingerprint = NULL, sales_phase = NULL
+       SET collected_plan = NULL, price_given_at = NULL, quote_fingerprint = NULL, quote_key = NULL, sales_phase = NULL
        WHERE customer_phone = ?`
     ).run(phone);
   }
@@ -516,6 +523,7 @@ export class SqliteConversationRepo implements ConversationRepository {
        SET collected_plan = NULL,
            price_given_at = NULL,
            quote_fingerprint = NULL,
+           quote_key = NULL,
            sales_phase = NULL,
            lead_intent = NULL,
            gallery_nudged_at = NULL,
@@ -799,6 +807,25 @@ export class SqliteBridgeSessionRepo implements BridgeSessionRepository {
 
 export class SqliteMessageRepo implements MessageRepository {
   constructor(private db: Database.Database) {}
+
+  listUnansweredInbound(receivedBeforeIso: string, notBeforeIso: string, limit: number): UnansweredInbound[] {
+    const rows = this.db.prepare(
+      `SELECT m.id, m.customer_phone, m.created_at
+       FROM messages m
+       JOIN conversations c ON c.customer_phone = m.customer_phone
+       WHERE m.direction = 'inbound'
+         AND m.message_type = 'text'
+         AND m.created_at >= ? AND m.created_at <= ?
+         AND m.id = (SELECT MAX(id) FROM messages latest WHERE latest.customer_phone = m.customer_phone)
+         AND COALESCE(c.conversation_mode, 'bot') = 'bot'
+         AND c.opt_out_at IS NULL
+         AND c.handed_off_at IS NULL
+         AND c.converted_at IS NULL
+       ORDER BY m.created_at ASC
+       LIMIT ?`
+    ).all(notBeforeIso, receivedBeforeIso, limit) as Array<{ id: number; customer_phone: string; created_at: string }>;
+    return rows.map(row => ({ customerPhone: row.customer_phone, messageRowId: row.id, createdAt: row.created_at }));
+  }
 
   addMessage(msg: StoredMessage): void {
     // Repo reads env only to stamp the deployed app version onto bot-generated
@@ -1360,6 +1387,14 @@ export class SqlitePaymentReservationRepo implements PaymentReservationRepositor
       WHERE external_reference = ? AND status = 'pending'
     `).run(externalReference);
   }
+
+  reopenFailed(externalReference: string): void {
+    this.db.prepare(`
+      UPDATE payment_reservations
+      SET status = 'pending'
+      WHERE external_reference = ? AND status = 'failed'
+    `).run(externalReference);
+  }
 }
 
 type SummaryDbRow = {
@@ -1600,7 +1635,7 @@ export class SqliteSystemErrorRepo implements SystemErrorRepository {
   private insertStmt: Database.Statement;
   private pruneStmt: Database.Statement;
 
-  constructor(db: Database.Database) {
+  constructor(private db: Database.Database) {
     this.insertStmt = db.prepare(
       'INSERT INTO system_errors (error_type, severity, message, stack, context_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
     );
@@ -1618,6 +1653,71 @@ export class SqliteSystemErrorRepo implements SystemErrorRepository {
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
     const result = this.pruneStmt.run(cutoff);
     return result.changes;
+  }
+
+  listSince(sinceIso: string, limit: number, errorType?: string): SystemErrorRow[] {
+    if (errorType) {
+      return this.db.prepare(
+        'SELECT * FROM system_errors WHERE created_at >= ? AND error_type = ? ORDER BY id DESC LIMIT ?'
+      ).all(sinceIso, errorType, limit) as SystemErrorRow[];
+    }
+    return this.db.prepare(
+      'SELECT * FROM system_errors WHERE created_at >= ? ORDER BY id DESC LIMIT ?'
+    ).all(sinceIso, limit) as SystemErrorRow[];
+  }
+
+  getLastCriticalBefore(beforeIso: string): SystemErrorRow | null {
+    const row = this.db.prepare(
+      "SELECT * FROM system_errors WHERE severity = 'critical' AND created_at < ? ORDER BY id DESC LIMIT 1"
+    ).get(beforeIso) as SystemErrorRow | undefined;
+    return row ?? null;
+  }
+}
+
+export class SqliteIdentityAliasRepo implements IdentityAliasRepository {
+  constructor(private db: Database.Database) {}
+
+  record(bsuid: string, phone: string): void {
+    const now = new Date().toISOString();
+    this.db.prepare(
+      `INSERT INTO customer_identity_aliases (bsuid, phone, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(bsuid) DO UPDATE SET phone = excluded.phone, last_seen_at = excluded.last_seen_at`
+    ).run(bsuid, phone, now, now);
+  }
+
+  getPhone(bsuid: string): string | null {
+    const row = this.db.prepare('SELECT phone FROM customer_identity_aliases WHERE bsuid = ?').get(bsuid) as { phone: string } | undefined;
+    return row?.phone ?? null;
+  }
+}
+
+export class SqliteWebhookQuarantineRepo implements WebhookQuarantineRepository {
+  constructor(private db: Database.Database) {}
+
+  insert(item: { sender: string | null; reason: string; fields: string | null; rawJson: string }): void {
+    this.db.prepare(
+      'INSERT INTO webhook_quarantine (sender, reason, fields, raw_json, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(item.sender, item.reason, item.fields, item.rawJson, new Date().toISOString());
+  }
+
+  listPending(limit: number): WebhookQuarantineRow[] {
+    return this.db.prepare(
+      'SELECT * FROM webhook_quarantine WHERE replayed_at IS NULL ORDER BY id ASC LIMIT ?'
+    ).all(limit) as WebhookQuarantineRow[];
+  }
+
+  countPending(): number {
+    const row = this.db.prepare('SELECT count(*) AS n FROM webhook_quarantine WHERE replayed_at IS NULL').get() as { n: number };
+    return row.n;
+  }
+
+  markReplayed(id: number): void {
+    this.db.prepare('UPDATE webhook_quarantine SET replayed_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+  }
+
+  pruneOlderThan(days: number): number {
+    const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    return this.db.prepare('DELETE FROM webhook_quarantine WHERE created_at < ?').run(cutoff).changes;
   }
 }
 
@@ -1648,6 +1748,9 @@ export class SqliteCustomerDataRepo implements CustomerDataRepository {
       const aiUsage = this.db.prepare('DELETE FROM ai_usage WHERE customer_phone = ?').run(customerPhone).changes;
       const messages = this.db.prepare('DELETE FROM messages WHERE customer_phone = ?').run(customerPhone).changes;
       const conversations = this.db.prepare('DELETE FROM conversations WHERE customer_phone = ?').run(customerPhone).changes;
+      // The key may be a phone or a BSUID; an alias row is PII under either side.
+      const identityAliases = this.db.prepare('DELETE FROM customer_identity_aliases WHERE bsuid = ? OR phone = ?').run(customerPhone, customerPhone).changes;
+      const quarantinedItems = this.db.prepare('DELETE FROM webhook_quarantine WHERE sender = ?').run(customerPhone).changes;
 
       return {
         conversations,
@@ -1664,6 +1767,8 @@ export class SqliteCustomerDataRepo implements CustomerDataRepository {
         followupEvents,
         followupSubscriptions,
         followupSubscriptionEvents,
+        identityAliases,
+        quarantinedItems,
       };
     })(phone);
   }

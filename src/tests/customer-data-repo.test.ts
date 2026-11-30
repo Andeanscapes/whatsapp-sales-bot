@@ -53,6 +53,8 @@ function seedCustomer(phone: string, messageId: string): void {
   repos.followupSubscription.affirm(phone, `${messageId}.yes`, 'test');
   repos.followupEvent.claim(phone, '2026-08-12T00:00:00.000Z', 3, 10);
   repos.followupSubscriptionEvent.claim(phone, 'recurring', 'r1', 3, 10);
+  repos.identityAlias.record(`CO.${phone}`, phone);
+  repos.webhookQuarantine.insert({ sender: phone, reason: 'unparsable_message', fields: null, rawJson: '{}' });
 }
 
 beforeEach(() => {
@@ -83,6 +85,8 @@ describe('CustomerDataRepository.deleteCustomer', () => {
       followupEvents: 1,
       followupSubscriptions: 1,
       followupSubscriptionEvents: 1,
+      identityAliases: 1,
+      quarantinedItems: 1,
     });
 
     expect(repos.conversation.getByPhone(phone)).toBeUndefined();
@@ -103,6 +107,8 @@ describe('CustomerDataRepository.deleteCustomer', () => {
     expect(repos.conversation.getByPhone(other)).toBeDefined();
     expect(repos.dedupe.isProcessed('wamid.OTHER')).toBe(true);
     expect(repos.bridgeSession.getByCustomer(other)).not.toBeNull();
+    expect(repos.identityAlias.getPhone(`CO.${other}`)).toBe(other);
+    expect(repos.webhookQuarantine.countPending()).toBe(1);
   });
 
   it('returns zero counts for an unknown phone', () => {
@@ -122,6 +128,8 @@ describe('CustomerDataRepository.deleteCustomer', () => {
       followupEvents: 0,
       followupSubscriptions: 0,
       followupSubscriptionEvents: 0,
+      identityAliases: 0,
+      quarantinedItems: 0,
     });
   });
 });

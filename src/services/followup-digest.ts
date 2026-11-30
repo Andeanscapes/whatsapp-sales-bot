@@ -1,5 +1,6 @@
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import { logSystemError } from './error-logger.js';
 import type { Repositories } from '../db/repositories/index.js';
 import type { FollowupSubscriptionEventKind } from '../db/repositories/types.js';
 import { bogotaLocalToUtcIso, getBogotaCalendarDate, type CalendarDate } from './colombia-calendar.js';
@@ -596,7 +597,7 @@ export function startFollowupDigestScheduler(repos: Repositories): ReturnType<ty
     // Rejected in production by env.ts; here it makes the digest testable without
     // waiting for the trigger hour.
     logger.info('[FOLLOWUP_DIGEST] dev force enabled — sending one digest now');
-    void deliverDailyDigest(repos);
+    void deliverDailyDigest(repos).catch(err => logSystemError('followup_digest', 'warning', err));
   }
 
   logger.info(
@@ -610,6 +611,6 @@ export function startFollowupDigestScheduler(repos: Repositories): ReturnType<ty
     // the report never went out. The persisted claim is what prevents a late send
     // from becoming a duplicate.
     if (getBogotaCalendarDate(new Date()).hour < env.FOLLOWUP_DIGEST_HOUR_BOGOTA) return;
-    void deliverDailyDigest(repos);
+    void deliverDailyDigest(repos).catch(err => logSystemError('followup_digest', 'warning', err));
   }, DIGEST_POLL_MS);
 }

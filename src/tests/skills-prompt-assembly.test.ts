@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -34,6 +34,25 @@ describe('skills-prompt-assembly', () => {
     expect(prompt).not.toContain('ESTADO DE TURNO: T3b');
     expect(prompt).not.toContain('INTENCION DE RESERVA:');
   });
+
+  // Live ES 2026-11-29: "ok gracias" after a two-plan quote got "¿Ya tienen un mes en mente?".
+  it.each([['es', /revisar el cupo de esta fecha publicada: 5 de diciembre\. Nunca preguntes qué mes/], ['en', /check availability for this published date: December 5\. Never ask which month/]] as const)(
+    'acknowledgment after a quote names one published date (%s)',
+    (lang, expected) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-29T15:00:00Z'));
+      try {
+        const prompt = assembleSystemPrompt({
+          skills: loadSkills(), lang, priceGiven: true, latestCustomerMessage: lang === 'en' ? 'ok thanks' : 'ok gracias',
+          collectedFields: { site: 'chivor', personas: 2 },
+        });
+        expect(prompt).toMatch(lang === 'en' ? /ACKNOWLEDGMENT AFTER A QUOTE:/ : /ACUSE TRAS COTIZACION:/);
+        expect(prompt).toMatch(expected);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   describe('transport objection', () => {
     it('allows a standalone transport price before plan selection', () => {
@@ -1110,10 +1129,10 @@ describe('skills-prompt-assembly', () => {
     expect(solo).toMatch(/PUNTO DE INICIO: [^\n]*Chivor/);
     expect(solo).toMatch(/Obligatorio: escribe la palabra "recomendado"[^\n]*junto a CORE/);
     expect(solo).not.toMatch(/menciona primero/);
-    expect(solo).toMatch(/Obligatorio: la respuesta empieza con una frase de valor \(lo que incluye/);
+    expect(solo).toMatch(/Obligatorio: sin acuse inicial [^;]*; la respuesta empieza directamente con una frase de valor \(lo que incluye, en palabras de cliente: [^)]*\)[^.]*con a lo sumo tres de esas cosas, sin lista y sin cifras/);
     expect(solo).not.toMatch(/\(anticipo/);
     expect(solo).toMatch(/no menciones anticipo/);
-    expect(solo).toMatch(/Un solo párrafo, máximo 380 caracteres/);
+    expect(solo).toMatch(/Un solo párrafo, máximo 350 caracteres/);
     const english = /PRECIO PEDIDO SIN PLAN:[^\n]*/.exec(assembleSystemPrompt({ skills: loadSkills(), lang: 'en', collectedFields: { site: 'chivor', personas: 1 }, pendingPriceQuestion: true, entryMarker: { code: 'C01', temperature: 'cold' } }))?.[0] ?? '';
     expect(english).toMatch(/Give all these totals now.*Maximum 320 characters/);
     expect(solo).toContain('Tras cada total, a lo sumo cuatro palabras con su diferencia');

@@ -7,7 +7,7 @@ Runs on a single Node 24 process behind a Cloudflare Tunnel. No cloud dependenci
 ## Architecture
 
 ```
-Mini PC (Fedora) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Cloud API
+VPS (Ubuntu, Docker) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Cloud API
                  ↓
              Repositories (SQLite via better-sqlite3)
                  ↓
@@ -248,6 +248,10 @@ Startup fails loudly if any required variable is missing (zod validation).
 Never commit `.env` — it is gitignored.
 
 ## Deployment
+
+**Production (current):** Docker compose on a Vultr VPS. Setup, data migration,
+backups to R2 and rollback: [`docs/vps-migration.md`](docs/vps-migration.md).
+The systemd/Fedora notes below are legacy.
 
 **Production env file:** `/etc/andean-whatsapp-bot.env` (mode `0600`).
 **SQLite database:** `/var/lib/andean-whatsapp-bot/bot.sqlite`.

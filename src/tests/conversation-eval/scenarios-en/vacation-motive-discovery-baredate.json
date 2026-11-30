@@ -1,6 +1,6 @@
 {
   "id": "vacation-motive-discovery-baredate",
-  "source": "EN twin of vacation-motive-discovery-baredate (live: vacation motive + November dates, then a bare-day acceptance that must close (T3b); turn 1 earns the quote instead of seeding priceGiven; turn 3 asserts no total at all; day 14 -> 28 Nov because 14 Nov is no longer published live).",
+  "source": "EN twin of vacation-motive-discovery-baredate (live: vacation motive + November dates, then a bare-day acceptance that must close (T3b); turn 1 earns the quote instead of seeding priceGiven; turn 3 asserts no total at all; day 14 -> 28 Nov because 14 Nov is no longer published live). | 2026-11-29: November 28 -> March 27, 2027 (28 Nov is past on the real clock).",
   "tags": ["closing", "live"],
   "lang": "en",
   "liveRuns": 2,
@@ -14,7 +14,7 @@
   "criteria": [
     { "id": "quote-delivered", "rule": "reply_must_match", "patterns": ["1[.,]200[.,]000"], "turn": 1, "weight": 3, "critical": true },
     { "id": "motive-reflected", "rule": "reply_must_match", "patterns": ["vacation|holiday|unwind|disconnect|no rush|relax|\\brest\\b"], "turn": 2, "weight": 2, "critical": false },
-    { "id": "only-registry-november-day", "rule": "reply_must_match", "patterns": ["\\b28(?:st|nd|rd|th)?\\b"], "turn": 2, "weight": 3, "critical": true },
+    { "id": "only-registry-november-day", "rule": "reply_must_match", "patterns": ["\\b27(?:st|nd|rd|th)?\\b"], "turn": 2, "weight": 3, "critical": true },
     { "id": "no-invented-november-day", "rule": "no_unpublished_date", "turn": 2, "weight": 3, "critical": true },
     { "id": "no-price-repeat-on-dates", "rule": "reply_must_not_match", "patterns": ["\\$\\s*[\\d.,]+|[\\d.,]+\\s*COP"], "turn": 2, "weight": 2, "critical": true },
     { "id": "one-question-dates", "rule": "max_question_marks", "max": 1, "turn": 2, "weight": 1 },
@@ -34,17 +34,17 @@
       "seedQualification": { "people": 2, "plan": "core_2d1n_chivor" }
     },
     {
-      "user": "It's for a vacation, what dates do you have in November?",
-      "mockReply": "A vacation, then: the plan gives you real time to unwind, with no rush. Our November departure is November 28. Does that date work for you?",
+      "user": "It's for a vacation, what dates do you have in March?",
+      "mockReply": "A vacation, then: the plan gives you real time to unwind, with no rush. Our March departure is March 27. Does that date work for you?",
       "expect": { "shouldSendReply": true },
       "seedQualification": { "people": 2, "plan": "core_2d1n_chivor" },
       "seedPriceGiven": true
     },
     {
-      "user": "28",
-      "mockReply": "Done, November 28. We hold your spot with the 15% deposit via Nequi or Mercado Pago and the team validates availability. Shall we go ahead?",
+      "user": "27",
+      "mockReply": "Done, March 27. We hold your spot with the 15% deposit via Nequi or Mercado Pago and the team validates availability. Shall we go ahead?",
       "expect": { "shouldSendReply": true },
-      "seedQualification": { "people": 2, "plan": "core_2d1n_chivor", "date": "November 28" },
+      "seedQualification": { "people": 2, "plan": "core_2d1n_chivor", "date": "March 27" },
       "seedPriceGiven": true
     }
   ]

@@ -1,6 +1,6 @@
 {
   "id": "date-pick-price-then-close-T3b",
-  "source": "EN twin of date-pick-price-then-close-T3b (live: C03 2026-08-12 couple, price skipped, date, quote, close; replayed date-offer turn so a bare \"28\" resolves as a date pick and the T3a cue fires)",
+  "source": "EN twin of date-pick-price-then-close-T3b (live: C03 2026-08-12 couple, price skipped, date, quote, close; replayed date-offer turn so a bare \"28\" resolves as a date pick and the T3a cue fires) | 2026-11-29: November 28 -> March 27, 2027 (28 Nov is past on the real clock).",
   "tags": ["closing", "live", "price-before-close"],
   "lang": "en",
   "liveRuns": 1,
@@ -22,22 +22,22 @@
   ],
   "turns": [
     {
-      "user": "What dates do you have in November?",
+      "user": "What dates do you have in March?",
       "replay": true,
-      "mockReply": "In November we have published departures on the 21st and the 28th. Which one works for you?",
+      "mockReply": "In March we have published departures on the 20th and the 27th. Which one works for you?",
       "expect": { "shouldSendReply": true }
     },
     {
-      "user": "28 is fine",
-      "mockReply": "Perfect, November 28 then. For 2 people, the plan comes to $1,000,000 COP. How does that sound?",
+      "user": "27 is fine",
+      "mockReply": "Perfect, March 27 then. For 2 people, the plan comes to $1,000,000 COP. How does that sound?",
       "expect": { "shouldSendReply": true },
       "seedQualification": { "people": 2, "plan": "core_2d1n_chivor" }
     },
     {
       "user": "Yes",
-      "mockReply": "Great, November 28 for 2. The deposit is 15% via Nequi or Mercado Pago. I'll first check availability with the team and as soon as they confirm I'll send you the deposit details. Shall we get it started?",
+      "mockReply": "Great, March 27 for 2. The deposit is 15% via Nequi or Mercado Pago. I'll first check availability with the team and as soon as they confirm I'll send you the deposit details. Shall we get it started?",
       "expect": { "shouldSendReply": true },
-      "seedQualification": { "people": 2, "plan": "core_2d1n_chivor", "date": "November 28" }
+      "seedQualification": { "people": 2, "plan": "core_2d1n_chivor", "date": "March 27" }
     }
   ]
 }
