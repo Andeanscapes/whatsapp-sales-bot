@@ -826,7 +826,9 @@ const DAY_PLAN_DURATION = /\/\s*0\s*n\b/i;
  * 56% at 250+. Guidance only: no guard trims the model's text (invariant 8).
  */
 // priceNoPlan 420 -> 380 (live EN 2026-11-18: 404-char solo quote repeated the inclusions per plan; scenario caps are 390).
-export const REPLY_CHAR_LIMIT = { planOptions: 280, quote: 340, priceNoPlan: 380, siteQuestion: 320, siteQuestionWithAnswer: 380 } as const;
+// priceNoPlan 380 -> 350 for ES only, the slack EN already had (live ES 2026-11-29: couple quote ran
+// 335-387 against the 380 cue and hit 401 in CI); EN keeps 350/320 because its -30 offset is gone.
+export const REPLY_CHAR_LIMIT = { planOptions: 280, quote: 340, priceNoPlan: 350, siteQuestion: 320, siteQuestionWithAnswer: 380 } as const;
 
 type CatalogPlan = ReturnType<typeof getPlans>[number];
 
@@ -1293,14 +1295,16 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       // Clarity before number (2.5.1): one line of what the trip includes, in outcomes, before the
       // totals. The day plan is named only when the lead asked for one day or a lower budget.
       // The first sentence carries the start point too (2.4.0 price turns had it): a separate cue was dropped in live runs.
-      const valueCue = `Obligatorio: la respuesta empieza con una frase de valor (lo que incluye, en palabras de cliente: ${quoteValueFor(activeExperience, selectedSiteId, plansToQuote, facts)})${guidance.meetingPoint ? `, que también dice dónde empieza el plan (${guidance.meetingPoint})${arrivesOnOwn(collectedFields?.transporte) ? ' y que llegar es por cuenta del cliente (díselo en segunda persona)' : ''}` : ''}, sin lista y sin cifras; no empieces con "Para N personas" ni con un precio, ni con un acuse ("Perfecto", "Chivor entonces", "Chivor it is"). Las cifras van después de esa frase. `;
+      // Live ES 2026-11-29: the 384-401 char couple quotes opened with an acknowledgment and packed
+      // four inclusions into the value sentence; the ban leads now and the sentence takes at most three.
+      const valueCue = `Obligatorio: sin acuse inicial ("Perfecto", "Chivor entonces", "buena elección", "Chivor it is"); la respuesta empieza directamente con una frase de valor (lo que incluye, en palabras de cliente: ${quoteValueFor(activeExperience, selectedSiteId, plansToQuote, facts)})${guidance.meetingPoint ? `, que también dice dónde empieza el plan (${guidance.meetingPoint})${arrivesOnOwn(collectedFields?.transporte) ? ' y que llegar es por cuenta del cliente (díselo en segunda persona)' : ''}` : ''}, con a lo sumo tres de esas cosas, sin lista y sin cifras; no empieces con "Para N personas" ni con un precio. Las cifras van después de esa frase. `;
       const dayCue = dayPlanRequested(latestCustomerMessage) && guidance.dayPlanNames.length > 0
         ? `Obligatorio: menciona primero, sin precio: ${guidance.dayPlanNames.join(' | ')}, y di con esas palabras, en el idioma del cliente, que es un solo día sin noche; di también que es un día largo, con ida y regreso el mismo día. `
         : '';
       // Order: the recommended overnight plan first. No deposit % here: the payment guard strips any
       // payment clause until a date is confirmed (reply-guard stripPaymentMoveWithoutDate).
       const totals = priced.map(entry => `${shortPlanName(entry.name) ?? entry.name}: ${formatMoney(entry.total, entry.currency, moneyLang)} ${entry.currency}`).join(' | ');
-      const priceNoPlanLimit = lang === 'en' ? REPLY_CHAR_LIMIT.priceNoPlan - 30 : REPLY_CHAR_LIMIT.priceNoPlan;
+      const priceNoPlanLimit = REPLY_CHAR_LIMIT.priceNoPlan;
       if (lang === 'en' && !dayCue) {
         const start = guidance.meetingPoint ? ` State that the plan starts at ${guidance.meetingPoint}, naming the town${arrivesOnOwn(collectedFields?.transporte) ? ', and that getting there is on your own' : ''}.` : '';
         const recommendation = guidance.recommendedName && plansToQuote.some(plan => shortPlanName(plan.name) === guidance.recommendedName)
@@ -1658,9 +1662,18 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     && !informationalCloseTurn && !priceObjectionThisTurn && !quoteRequestedThisTurn
     && !reservationRequestedThisTurn && !closeCtaAcceptedThisTurn && !consentAcceptedThisTurn
     && !returning && !proactiveMode) {
-    runtime.push(lang === 'en'
+    // Live ES 2026-11-29 (1/15, CI hard fail): "¿Ya tienen un mes en mente?" — the dead-end
+    // close QUOTE LOCK forbids. Name one published date of the quoted site, as DUDAS RESUELTAS does.
+    const ackPlanId = lockedPlanId ?? activePlans.find(plan => plan.siteId === selectedSiteId)?.id;
+    const [ackDate] = ackPlanId ? datesToOfferAfterQuote(skills, activeExperience, ackPlanId, knownDate, replyCode ?? lang ?? 'es') : [];
+    const ackDateCue = ackDate
+      ? (lang === 'en'
+        ? ` The question offers to check availability for this published date: ${ackDate}. Never ask which month or whether they have a date in mind.`
+        : ` La pregunta ofrece revisar el cupo de esta fecha publicada: ${ackDate}. Nunca preguntes qué mes ni si tienen fecha en mente.`)
+      : '';
+    runtime.push((lang === 'en'
       ? 'ACKNOWLEDGMENT AFTER A QUOTE: they only said thanks and your last question is still unanswered. One short sentence: a soft step toward the date plus a single question. Do NOT repeat the total or any figure — the price is already given and repeating it turns this into a second quote. Never close with bare courtesy.'
-      : 'ACUSE TRAS COTIZACION: solo agradeció y tu última pregunta sigue sin respuesta. Una frase corta: un paso suave hacia la fecha y una sola pregunta. NO repitas el total ni ninguna cifra — el precio ya lo diste y repetirlo convierte esto en una segunda cotización. Nunca cierres con una cortesía a secas.');
+      : 'ACUSE TRAS COTIZACION: solo agradeció y tu última pregunta sigue sin respuesta. Una frase corta: un paso suave hacia la fecha y una sola pregunta. NO repitas el total ni ninguna cifra — el precio ya lo diste y repetirlo convierte esto en una segunda cotización. Nunca cierres con una cortesía a secas.') + ackDateCue);
   }
   if (input.postQuoteDoubtFollowup && priceGiven && lockedPlanId && !pausedPlan && !hasConcreteDate
     && !informationalCloseTurn && !priceObjectionThisTurn && !quoteRequestedThisTurn
