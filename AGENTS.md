@@ -4,8 +4,11 @@
 
 - Remote: `git@github.com:andeanscapes01/whatsapp-sales-bot.git`
 - Branch: `main` (no `origin/main` yet — first push creates it)
-- Token/prod env file: `/etc/andean-whatsapp-bot.env` (never commit)
-- SQLite runtime path: `/var/lib/andean-whatsapp-bot/bot.sqlite`
+- Production: Vultr VPS (Ubuntu 24.04, Docker compose), runbook `docs/vps-migration.md`.
+  Moved off the Raspberry Pi on 2026-11-30 after its SD card failed.
+- Prod env file: `.env.prod` in the repo dir on the server (gitignored, `600`, never commit);
+  off-server backup credentials in `.env.backup` (`deploy/backup-to-r2.sh`, private R2 bucket)
+- SQLite runtime path: `/data/bot.sqlite` in the `andean-whatsapp-bot-data` Docker volume
 - Catalog and media publish to R2 only through `npm run media:push` then
   `npm run dynamic:push -- --target dev|prod` (`docs/skills-architecture.md`
   §Media and catalog sync). Placeholder photos (one site's photo reused for another)
@@ -15,7 +18,7 @@
 ## Architecture
 
 ```
-Mini PC (Fedora 44) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Cloud API
+VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Cloud API
                      ↓
          Repositories (SQLite via better-sqlite3)
                      ↓
@@ -703,6 +706,32 @@ Mini PC (Fedora 44) → Node 24 + Fastify → Cloudflare Tunnel → WhatsApp Clo
     - `/status` reports POSTs, messages, skips and reactions since the last restart.
       Counters are in-memory on purpose: persisting them adds a write to the hot inbound
       path to answer a question asked a few times a week.
+    - **A sender is `from` OR `from_user_id` (BSUID).** WhatsApp username adopters with
+      no recent contact arrive without `from` (Meta docs, 2026). Requiring it dropped
+      every such ad lead as `unparsable_message` (live 2026-11-29: ~32 Meta-reported
+      conversations, 8 stored). The phone wins when known (message or `contacts[]`);
+      `resolveCustomerKey` keeps one conversation per person through
+      `customer_identity_aliases` (a thread born under the BSUID keeps that key).
+      Outbound to a BSUID uses `recipient`, never `to`. A BSUID is never digit-stripped
+      (`commandCustomerKey`/`normalizeCommandPhone`) and never becomes an audience row;
+      the Meta export substitutes the aliased phone.
+    - **A discarded message item is quarantined, not only counted.** `system_errors`
+      keeps shape only (with `fields`: zod paths + key names, never values); the raw
+      item lives in `webhook_quarantine` (7-day retention, erased by `deleteCustomer`)
+      so `/replayskipped` can push it through `enqueueInboundMessages` after a fix.
+      Replay never re-answers a processed id and skips items older than 23h.
+      `WebhookSkip` stays PII-free: quarantined items travel in a separate array.
+    - **A turn never fails silently.** Anything escaping the turn writes
+      `webhook_turn` and pages the owner with a ready `/retryflow`; a turn past
+      `TURN_DEADLINE_MS` writes `webhook_turn_timeout` and releases its customer's
+      queue. The unanswered-inbound watchdog (`reliability-monitor.ts`, every 5 min,
+      10 min grace, 24h lookback, bot-mode only) pages the owner and **never** writes
+      to a customer, so it is not an outbound path (invariant 10). Timer callbacks
+      must `.catch`: an unhandled rejection exits the process.
+    - **Errors are readable from Telegram.** `/errors [tipo] [horas]` (owner, plain
+      text, capped under Telegram's 4096) and the `/status` 24h error summary. The
+      startup notice reports the last critical error of the previous process and a
+      crash loop (3 boots in 15 min, `boot_history` in `bot_config`).
 
 ### Multi-Agent Guardrails
 

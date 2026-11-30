@@ -41,7 +41,24 @@ function webhookSection(): string {
     `• POSTs: ${w.posts} | Mensajes: ${w.messages}`,
     `• Descartados: ${w.skipped} | Reacciones ignoradas: ${w.reactions}`,
   ];
-  if (w.skipped > 0) lines.push('⚠️ Revisa webhook_parse en system_errors.');
+  if (w.skipped > 0) lines.push('⚠️ Detalle: /errors webhook\\_parse — reprocesar: /replayskipped');
+  return lines.join('\n');
+}
+
+/** Error types in the last 24h, so a recurring failure is visible without shell access. */
+function errorsSection(ctx: CommandContext): string {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const rows = ctx.repos.systemErrors.listSince(since, 200);
+  const pendingQuarantine = ctx.repos.webhookQuarantine.countPending();
+  const lines = ['', '*Errores (24h)*'];
+  if (rows.length === 0) lines.push('• Ninguno');
+  const counts = new Map<string, number>();
+  for (const row of rows) counts.set(row.error_type, (counts.get(row.error_type) ?? 0) + 1);
+  for (const [type, n] of [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)) {
+    lines.push(`• \`${type}\`: ${n}`);
+  }
+  if (pendingQuarantine > 0) lines.push(`• En cuarentena: ${pendingQuarantine} (/replayskipped)`);
+  if (rows.length > 0) lines.push('Detalle: /errors');
   return lines.join('\n');
 }
 
@@ -79,6 +96,7 @@ export async function statusHandler(ctx: CommandContext): Promise<string> {
 
   parts.push(byLineSection(byLine));
   parts.push(webhookSection());
+  parts.push(errorsSection(ctx));
   parts.push('', '_Usa /report para detalle completo._');
 
   return parts.join('\n');

@@ -238,6 +238,7 @@ describe('webhook route intake', () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   let previousOwnerOnly: boolean;
   let previousTelegramChat: string;
+  let routeRepos: ReturnType<typeof createRepositories>;
 
   async function post(payload: string) {
     return app.inject({
@@ -260,6 +261,7 @@ describe('webhook route intake', () => {
     db = new Database(':memory:');
     migrate(db);
     const repos = createRepositories(db);
+    routeRepos = repos;
     // logSystemError writes through a module-level repo reference that only
     // server.ts sets, so skips would not reach system_errors without this.
     setErrorRepos(repos);
@@ -336,6 +338,40 @@ describe('webhook route intake', () => {
     expect(parseErrors[0]?.context_json ?? '').not.toContain(PHONE);
     // ...but the item type must survive masking, or the log cannot be diagnosed.
     expect(parseErrors[0]?.context_json ?? '').toContain('order');
+  });
+
+  it('quarantines the raw discarded item so it can be replayed after a fix', async () => {
+    await post(envelope([{ from: PHONE, id: 'wamid.ORD2', type: 'order' }]));
+    await drainWebhookQueue(5_000);
+
+    const rows = db.prepare('SELECT sender, reason, raw_json FROM webhook_quarantine').all() as { sender: string; reason: string; raw_json: string }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ sender: PHONE, reason: 'unsupported_type' });
+    expect(rows[0]?.raw_json).toContain('wamid.ORD2');
+  });
+
+  it('answers a username adopter that arrives with only a BSUID', async () => {
+    await post(envelope([{ from_user_id: 'CO.13491208655302741918', id: 'wamid.BSUID', type: 'text', text: { body: 'hola bsuid' } }]));
+    await drainWebhookQueue(5_000);
+
+    expect(lastProcessed).toContain('hola bsuid');
+    expect(db.prepare("SELECT count(*) n FROM system_errors WHERE error_type = 'webhook_parse'").get()).toEqual({ n: 0 });
+  });
+
+  it('records a failure that escapes the turn instead of only logging it', async () => {
+    vi.spyOn(routeRepos.optOut, 'isOptedOut').mockImplementation(() => {
+      throw new Error('db locked');
+    });
+    await post(envelope([{ from: PHONE, id: 'wamid.BOOM', type: 'text', text: { body: 'hola' } }]));
+    await drainWebhookQueue(5_000);
+
+    const types = (db.prepare('SELECT error_type FROM system_errors').all() as { error_type: string }[]).map(r => r.error_type);
+    expect(types).toContain('webhook_turn');
+    // The next message from the same customer is not blocked behind the failure.
+    vi.restoreAllMocks();
+    await post(envelope([{ from: PHONE, id: 'wamid.AFTER', type: 'text', text: { body: 'sigo aqui' } }]));
+    await drainWebhookQueue(5_000);
+    expect(lastProcessed).toContain('sigo aqui');
   });
 
   it('logs no webhook_parse for ordinary status callbacks', async () => {

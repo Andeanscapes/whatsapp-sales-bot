@@ -13,14 +13,15 @@ import { checkWhatsAppApiHealth, sendStartupStatus, startOperationalHealthMonito
 import { startFollowupScheduler } from './services/followup-service.js';
 import { startFollowupDigestScheduler } from './services/followup-digest.js';
 import { drainWebhookQueue } from './routes/whatsapp-webhook.route.js';
+import { buildRestartNotes, pruneQuarantine, startReliabilityMonitor } from './services/reliability-monitor.js';
 
 /** Must stay under compose `stop_grace_period` (30s) so Docker never SIGKILLs a drain. */
 const SHUTDOWN_DRAIN_MS = 20_000;
 
-async function runStartupDiagnostics(dynamicDataAvailable: boolean): Promise<void> {
+async function runStartupDiagnostics(dynamicDataAvailable: boolean, restartNotes: string[]): Promise<void> {
   const whatsapp = await checkWhatsAppApiHealth();
   logger.info({ publicBaseUrl: env.PUBLIC_BASE_URL, webhookPath: '/webhooks/whatsapp', verifyTokenConfigured: env.WHATSAPP_VERIFY_TOKEN.length > 0 }, '[DIAG] webhook should be configured in Meta');
-  await sendStartupStatus({ whatsapp, dynamicDataAvailable });
+  await sendStartupStatus({ whatsapp, dynamicDataAvailable, restartNotes });
 }
 
 async function start() {
@@ -53,6 +54,9 @@ async function start() {
   setupGlobalErrorHandlers();
   setErrorRepos(repos);
   pruneOldErrors(repos);
+  pruneQuarantine(repos);
+  // Read before anything else logs: the last critical row belongs to the previous process.
+  const restartNotes = buildRestartNotes(repos);
 
   const app = await buildApp(repos);
 
@@ -63,6 +67,7 @@ async function start() {
   let opsMonitorInterval: ReturnType<typeof setInterval> | undefined;
   let followupInterval: ReturnType<typeof setInterval> | undefined;
   let digestInterval: ReturnType<typeof setInterval> | undefined;
+  let reliabilityInterval: ReturnType<typeof setInterval> | undefined;
   try {
     telegramInterval = await startTelegramBot(repos);
   } catch (err) {
@@ -84,13 +89,21 @@ async function start() {
     logger.error(err, '[INIT] failed to start follow-up digest scheduler');
   }
 
+  try {
+    reliabilityInterval = startReliabilityMonitor(repos);
+  } catch (err) {
+    logger.error(err, '[INIT] failed to start reliability monitor');
+  }
+
   if (env.NODE_ENV === 'production' || env.STARTUP_DIAGNOSTICS_ENABLED) {
     // Non-blocking: diagnostics make external API calls; never delay startup.
-    void runStartupDiagnostics(hasDynamicData);
+    void runStartupDiagnostics(hasDynamicData, restartNotes).catch(err => {
+      logger.error(err, '[DIAG] startup diagnostics failed');
+    });
     opsMonitorInterval = startOperationalHealthMonitor();
   }
 
-  const intervals = { telegramInterval, opsMonitorInterval, followupInterval, digestInterval };
+  const intervals = { telegramInterval, opsMonitorInterval, followupInterval, digestInterval, reliabilityInterval };
   process.on('SIGTERM', gracefulShutdown('SIGTERM', db, app, intervals));
   process.on('SIGINT', gracefulShutdown('SIGINT', db, app, intervals));
 }
@@ -100,6 +113,7 @@ interface ShutdownIntervals {
   opsMonitorInterval?: ReturnType<typeof setInterval>;
   followupInterval?: ReturnType<typeof setInterval>;
   digestInterval?: ReturnType<typeof setInterval>;
+  reliabilityInterval?: ReturnType<typeof setInterval>;
 }
 
 function gracefulShutdown(signal: string, db: { close: () => void }, app: { close: () => Promise<void> }, intervals: ShutdownIntervals) {
