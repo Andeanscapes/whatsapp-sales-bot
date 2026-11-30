@@ -391,6 +391,17 @@ describe('processMessage', () => {
   });
 
   describe('bare day answer to our own date list', () => {
+    // The CI fixture's 28 Nov departure expires with the real clock, and past dates are
+    // dropped when the catalog loads: pin today before it and reload under that clock.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+      vi.setSystemTime(new Date('2026-11-27T15:00:00Z'));
+      useAllSitesActive();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     const answer = async (phone: string, message: string): Promise<string> => {
       repos.conversation.upsert(phone, { language: 'es', collected_people: 2, collected_plan: 'core_2d1n_chivor' });
       repos.message.addMessage({ customer_phone: phone, direction: 'inbound', message_type: 'text', body: '¿Qué fechas tienen en noviembre?', created_at: new Date(Date.now() - 120_000).toISOString() });
