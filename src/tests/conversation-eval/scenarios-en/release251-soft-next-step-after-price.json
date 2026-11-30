@@ -31,6 +31,16 @@
       ]
     },
     {
+      "id": "no-month-question",
+      "rule": "reply_must_not_match",
+      "turn": 2,
+      "weight": 2,
+      "critical": true,
+      "patterns": [
+        "month in mind|which month|what month|date in mind"
+      ]
+    },
+    {
       "id": "one-question",
       "rule": "max_question_marks",
       "turn": 2,
