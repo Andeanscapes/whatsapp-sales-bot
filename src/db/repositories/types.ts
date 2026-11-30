@@ -455,8 +455,22 @@ export interface MessageAfterRow {
   created_at: string;
 }
 
+export interface UnansweredInbound {
+  customerPhone: string;
+  /** `messages.id` of the unanswered inbound row; dedupes the watchdog alert. */
+  messageRowId: number;
+  createdAt: string;
+}
+
 export interface MessageRepository {
   addMessage(msg: StoredMessage): void;
+  /**
+   * Bot-mode conversations whose newest row is an inbound text received in
+   * [notBeforeIso, receivedBeforeIso]: the customer wrote and nothing answered.
+   * Opted-out, handed-off and booked conversations are excluded (the bot is
+   * deliberately silent there).
+   */
+  listUnansweredInbound(receivedBeforeIso: string, notBeforeIso: string, limit: number): UnansweredInbound[];
   getLastOutboundBody(phone: string): string | null;
   getLastOutboundTextBody(phone: string): string | null;
   /** True when any outbound row to this customer contains `needle` (plain substring, no wildcards). */
@@ -788,6 +802,35 @@ export interface SystemErrorRow {
 export interface SystemErrorRepository {
   insert(type: string, severity: string, message: string, stack?: string, context?: Record<string, unknown>): void;
   pruneOlderThan(days: number): number;
+  /** Newest first. Rows are already masked at write time. */
+  listSince(sinceIso: string, limit: number, errorType?: string): SystemErrorRow[];
+  /** Newest `critical` row written before `beforeIso`, for the restart notice. */
+  getLastCriticalBefore(beforeIso: string): SystemErrorRow | null;
+}
+
+export interface IdentityAliasRepository {
+  /** Records (or refreshes) that this BSUID belongs to this phone. */
+  record(bsuid: string, phone: string): void;
+  getPhone(bsuid: string): string | null;
+}
+
+export interface WebhookQuarantineRow {
+  id: number;
+  sender: string | null;
+  reason: string;
+  fields: string | null;
+  raw_json: string;
+  created_at: string;
+  replayed_at: string | null;
+}
+
+export interface WebhookQuarantineRepository {
+  insert(item: { sender: string | null; reason: string; fields: string | null; rawJson: string }): void;
+  /** Oldest first, not yet replayed. */
+  listPending(limit: number): WebhookQuarantineRow[];
+  countPending(): number;
+  markReplayed(id: number): void;
+  pruneOlderThan(days: number): number;
 }
 
 export interface CustomerDataRepository {
@@ -806,6 +849,8 @@ export interface CustomerDataRepository {
     followupEvents: number;
     followupSubscriptions: number;
     followupSubscriptionEvents: number;
+    identityAliases: number;
+    quarantinedItems: number;
   };
 }
 
@@ -981,6 +1026,8 @@ export interface Repositories {
   bridgeSession: BridgeSessionRepository;
   stats: StatsRepository;
   systemErrors: SystemErrorRepository;
+  identityAlias: IdentityAliasRepository;
+  webhookQuarantine: WebhookQuarantineRepository;
   customerData: CustomerDataRepository;
   transcripts: TranscriptRepository;
   runInTransaction(operation: () => void): void;
@@ -997,4 +1044,6 @@ export interface Repositories {
    */
   claimPeriodicJob(jobKey: string, periodKey: string): boolean;
   ping(): boolean;
+  /** Appends a boot timestamp and returns the retained history, newest last. */
+  recordBoot(atIso: string, keep: number): string[];
 }

@@ -8,6 +8,7 @@ import { getSkills } from '../services/skill-loader.js';
 import { buildHandedOffReply, isConsentAskSuperseded, isOptOutMessage, processMessage } from '../services/response-engine.js';
 import { classifyPendingConsentReply, consentCycleKey } from '../services/followup-consent.js';
 import { sendText, sendImageUrl, downloadMedia, WhatsAppSendError, MAX_IMAGE_CAPTION_CHARS } from '../services/whatsapp-client.js';
+import { isBusinessScopedUserId } from '../services/business-scoped-user-id.js';
 import { sendTelegramDocument } from '../services/telegram-document.js';
 import { canSendImage, galleryMediaId, galleryMediaIdFromUrl, markLlmGalleryShown, planCardSentRecently, releaseImageReservation, remainingGalleryImageBudget, reserveImageSend, reserveRequestedGalleryImageSend, selectPlanImage } from '../services/media-service.js';
 import { sendAlert } from '../services/alert-service.js';
@@ -22,7 +23,7 @@ import { normalizePhone } from '../services/report-exclusions.js';
 import { logger } from '../config/logger.js';
 import { logSystemError } from '../services/error-logger.js';
 import { recordAdReferral, type MetaAdReferral } from '../services/ad-referral.js';
-import { reportWebhookSkip } from '../services/whatsapp-operational-health.js';
+import { reportTurnFailure, reportWebhookSkip } from '../services/whatsapp-operational-health.js';
 import { REACTION_SKIP_REASON, recordWebhookMessages, recordWebhookPost, recordWebhookSkipped } from '../services/webhook-stats.js';
 import { createTurnPacer } from '../services/human-delay.js';
 import { recordOutboundMedia } from '../services/conversation-media.js';
@@ -91,8 +92,14 @@ function safeStringEqual(a: string, b: string): boolean {
 const REFERRAL_MAX = 500;
 const referralText = (max: number) => z.string().transform(value => value.slice(0, max));
 
+/**
+ * `from` is omitted for WhatsApp username adopters who have no recent contact
+ * with the business (Meta sends `from_user_id`, a BSUID, instead). Either one
+ * identifies the sender; a message with neither is skipped as `missing_sender`.
+ */
 const messageSchema = z.object({
-  from: z.string(),
+  from: z.string().optional(),
+  from_user_id: z.string().optional(),
   id: z.string(),
   type: z.string(),
   text: z.object({ body: z.string() }).optional(),
@@ -153,9 +160,27 @@ const changeSchema = z.object({
   value: z.object({
     messaging_product: z.string().optional(),
     messages: z.array(z.unknown()).optional(),
+    contacts: z.array(z.unknown()).optional(),
   }).passthrough().optional(),
   field: z.string().optional(),
 }).passthrough();
+
+/** `contacts[]` pairs the sender's BSUID (`user_id`) with the phone (`wa_id`) when Meta can share it. */
+const contactSchema = z.object({
+  wa_id: z.string().optional(),
+  user_id: z.string().optional(),
+}).passthrough();
+
+function phonesByUserId(contacts: unknown[] | undefined): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const raw of contacts ?? []) {
+    const contact = contactSchema.safeParse(raw);
+    if (contact.success && contact.data.user_id && contact.data.wa_id) {
+      map.set(contact.data.user_id, contact.data.wa_id);
+    }
+  }
+  return map;
+}
 
 export interface ExtractedMedia {
   id: string;
@@ -189,6 +214,8 @@ export interface ExtractedMessage {
   referral?: MetaAdReferral;
   /** Documents only: the customer's original file name, for the operator relay. */
   filename?: string;
+  /** Sender's business-scoped user ID when Meta sent one. `from` is the phone when known, else this. */
+  bsuid?: string;
 }
 
 /** Why one item of a webhook payload produced no `ExtractedMessage`. */
@@ -197,11 +224,47 @@ export interface WebhookSkip {
   reason: string;
   /** Message type when known. Never carries message bodies or phone numbers. */
   messageType?: string;
+  /** Failing zod paths and the item's field names. Never values. */
+  fields?: string;
+}
+
+/**
+ * A skipped message item kept verbatim (with its `contacts[]`) for the
+ * quarantine table. Deliberately separate from `WebhookSkip`: skips are logged
+ * and paged, this carries PII and only ever goes to `webhook_quarantine`.
+ */
+export interface QuarantinedItem {
+  reason: string;
+  fields: string | null;
+  sender: string | null;
+  rawJson: string;
+}
+
+function quarantineOf(reason: string, fields: string | undefined, rawMessage: unknown, contacts: unknown[] | undefined): QuarantinedItem {
+  const item = rawMessage !== null && typeof rawMessage === 'object' ? rawMessage as Record<string, unknown> : {};
+  const sender = typeof item.from === 'string' ? item.from : typeof item.from_user_id === 'string' ? item.from_user_id : null;
+  let rawJson: string;
+  try {
+    rawJson = JSON.stringify({ message: rawMessage, contacts: contacts ?? [] });
+  } catch {
+    rawJson = '{}';
+  }
+  return { reason, fields: fields ?? null, sender, rawJson };
+}
+
+/** Rebuilds a one-message webhook payload from a quarantined item, for replay. */
+export function payloadFromQuarantine(rawJson: string): unknown {
+  const parsed = JSON.parse(rawJson) as { message?: unknown; contacts?: unknown };
+  return {
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'messages', value: { messages: [parsed.message], contacts: parsed.contacts } }] }],
+  };
 }
 
 export interface WebhookExtraction {
   messages: ExtractedMessage[];
   skipped: WebhookSkip[];
+  quarantined: QuarantinedItem[];
 }
 
 /**
@@ -215,7 +278,7 @@ function locationText(location: NonNullable<z.infer<typeof messageSchema>['locat
   return [location.name, location.address].filter(Boolean).join(' — ');
 }
 
-function toExtracted(m: z.infer<typeof messageSchema>): ExtractedMessage | null {
+function toExtracted(m: z.infer<typeof messageSchema> & { from: string }): ExtractedMessage | null {
   const referral = m.referral ? { referral: m.referral } : {};
   if (m.type === 'text') {
     return { from: m.from, id: m.id, type: 'text', text: m.text?.body ?? '', media: null, timestamp: '', ...referral };
@@ -316,6 +379,19 @@ function toExtracted(m: z.infer<typeof messageSchema>): ExtractedMessage | null 
 }
 
 /**
+ * Field names and zod error codes only, never values or phone numbers. Shows
+ * which required field (e.g. `from`) a message lacked, so a skip is diagnosable.
+ */
+function describeMessageFailure(raw: unknown, error: z.ZodError): string {
+  const keys = raw !== null && typeof raw === 'object' ? Object.keys(raw).sort().join(',') : 'non-object';
+  const issues = error.issues
+    .slice(0, 5)
+    .map(issue => `${issue.path.join('.') || '(root)'}:${issue.code}`)
+    .join(',');
+  return `issues=${issues}; keys=${keys}`.slice(0, 300);
+}
+
+/**
  * Parses a webhook payload item by item. Anything that cannot be turned into an
  * `ExtractedMessage` is reported in `skipped` rather than dropped in silence —
  * a dropped customer message must always leave a trace.
@@ -323,10 +399,11 @@ function toExtracted(m: z.infer<typeof messageSchema>): ExtractedMessage | null 
 export function extractWebhookItems(body: unknown): WebhookExtraction {
   const messages: ExtractedMessage[] = [];
   const skipped: WebhookSkip[] = [];
+  const quarantined: QuarantinedItem[] = [];
 
   const envelope = envelopeSchema.safeParse(body);
   if (!envelope.success) {
-    return { messages, skipped: [{ level: 'envelope', reason: 'unparsable_payload' }] };
+    return { messages, skipped: [{ level: 'envelope', reason: 'unparsable_payload' }], quarantined };
   }
 
   for (const rawEntry of envelope.data.entry) {
@@ -342,18 +419,34 @@ export function extractWebhookItems(body: unknown): WebhookExtraction {
         skipped.push({ level: 'change', reason: 'unparsable_change' });
         continue;
       }
+      const contacts = change.data.value?.contacts;
+      const contactPhones = phonesByUserId(contacts);
       // Status callbacks (sent/delivered/read) carry no `messages`. Expected.
       for (const rawMessage of change.data.value?.messages ?? []) {
         const parsed = messageSchema.safeParse(rawMessage);
         if (!parsed.success) {
           const type = (rawMessage as { type?: unknown } | null)?.type;
+          const fields = describeMessageFailure(rawMessage, parsed.error);
           skipped.push({
             level: 'message',
             reason: 'unparsable_message',
             ...(typeof type === 'string' ? { messageType: type } : {}),
+            fields,
           });
+          quarantined.push(quarantineOf('unparsable_message', fields, rawMessage, contacts));
           continue;
         }
+        // The phone wins when known (in the message or its `contacts[]` entry);
+        // the route then maps the pair to one stable conversation key.
+        const bsuid = parsed.data.from_user_id;
+        const phone = parsed.data.from ?? (bsuid ? contactPhones.get(bsuid) : undefined);
+        const sender = phone ?? bsuid;
+        if (!sender) {
+          skipped.push({ level: 'message', reason: 'missing_sender', messageType: parsed.data.type });
+          quarantined.push(quarantineOf('missing_sender', undefined, rawMessage, contacts));
+          continue;
+        }
+        const message = { ...parsed.data, from: sender };
         // A reaction is deliberately NOT stored. An inbound row would make a 👍
         // on a follow-up template the newest message in the thread, which breaks
         // the recurring path's "the last message must be ours" dormancy check
@@ -362,14 +455,17 @@ export function extractWebhookItems(body: unknown): WebhookExtraction {
           skipped.push({ level: 'message', reason: REACTION_SKIP_REASON, messageType: 'reaction' });
           continue;
         }
-        const extracted = toExtracted(parsed.data);
-        if (extracted) messages.push(extracted);
-        else skipped.push({ level: 'message', reason: 'unsupported_type', messageType: parsed.data.type });
+        const extracted = toExtracted(message);
+        if (extracted) messages.push(bsuid ? { ...extracted, bsuid } : extracted);
+        else {
+          skipped.push({ level: 'message', reason: 'unsupported_type', messageType: parsed.data.type });
+          quarantined.push(quarantineOf('unsupported_type', undefined, rawMessage, contacts));
+        }
       }
     }
   }
 
-  return { messages, skipped };
+  return { messages, skipped, quarantined };
 }
 
 export function extractMessages(body: unknown): ExtractedMessage[] | null {
@@ -379,6 +475,8 @@ export function extractMessages(body: unknown): ExtractedMessage[] | null {
 
 export function isWebhookSenderAllowed(from: string): boolean {
   if (!env.WEBHOOK_OWNER_ONLY_ENABLED) return true;
+  // A BSUID is not a phone number, so it can never be the owner's line.
+  if (isBusinessScopedUserId(from)) return false;
   return normalizePhone(from) === normalizePhone(env.OWNER_PERSONAL_WHATSAPP_NUMBER);
 }
 
@@ -797,6 +895,640 @@ function resolveReplyCarryingImage(
     : null;
 }
 
+/**
+ * One stable conversation key per person across identifier changes.
+ *
+ * A WhatsApp username adopter first arrives with only a BSUID; Meta may later
+ * send the phone too (contact book, 30-day window). Without this, the second
+ * message would open a fresh conversation keyed by the phone and lose context.
+ * Rules: a thread that already exists under the BSUID keeps that key; otherwise
+ * the phone (from this message or a recorded alias) wins; otherwise the BSUID.
+ * A failure here must never cost the message, so it falls back to `from`.
+ */
+export function resolveCustomerKey(repos: Repositories, msg: ExtractedMessage): string {
+  if (!msg.bsuid) return msg.from;
+  try {
+    const bsuidThread = repos.conversation.getByPhone(msg.bsuid) !== undefined;
+    const phone = msg.from !== msg.bsuid ? msg.from : null;
+    if (phone) {
+      repos.identityAlias.record(msg.bsuid, phone);
+      return bsuidThread ? msg.bsuid : phone;
+    }
+    if (bsuidThread) return msg.bsuid;
+    return repos.identityAlias.getPhone(msg.bsuid) ?? msg.bsuid;
+  } catch (err) {
+    logSystemError('identity_resolve', 'warning', err, { phone: msg.from });
+    return msg.from;
+  }
+}
+
+/** Generous: a turn waits on the LLM, media and pacing delays, all individually time-boxed. */
+export const TURN_DEADLINE_MS = 180_000;
+
+/**
+ * Bounds how long one turn may hold its customer's queue. The turn keeps running
+ * if it overruns (it cannot be cancelled safely mid-send), but the chain moves on
+ * and the overrun is recorded and paged instead of silently stalling every later
+ * message from that customer.
+ */
+function withTurnDeadline(task: Promise<void>, msg: ExtractedMessage): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>(resolve => {
+    timer = setTimeout(() => {
+      logSystemError('webhook_turn_timeout', 'error', new Error(`turn exceeded ${TURN_DEADLINE_MS}ms`), { phone: msg.from, itemType: msg.type });
+      void reportTurnFailure(msg.from, 'timeout').catch(() => {});
+      resolve();
+    }, TURN_DEADLINE_MS);
+    timer.unref?.();
+  });
+  return Promise.race([task, deadline]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/**
+ * Dedupes, then queues each message on its customer's serial chain. Exported so
+ * `/replayskipped` can push recovered items through exactly the same path.
+ * Returns how many messages were enqueued (not deduped or filtered out).
+ */
+export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedMessage[]): number {
+  let enqueued = 0;
+  const messages = incoming.map(msg => ({ ...msg, from: resolveCustomerKey(repos, msg) }));
+  for (const msg of messages) {
+    logger.info({ from: msg.from, type: msg.type, msgId: msg.id, textLen: msg.type === 'text' ? msg.text.length : undefined }, '[WEBHOOK] incoming WhatsApp message');
+    if (!isWebhookSenderAllowed(msg.from)) {
+      logger.info({ from: msg.from }, '[WEBHOOK] ignored non-owner sender (WEBHOOK_OWNER_ONLY_ENABLED)');
+      continue;
+    }
+    if (repos.dedupe.isProcessed(msg.id)) continue;
+
+    repos.dedupe.markProcessed(msg.id);
+    enqueued += 1;
+    if (msg.referral) recordAdReferral(repos, msg.from, msg.referral);
+    const prev = processingPhones.get(msg.from) ?? Promise.resolve();
+    // Queue position is claimed synchronously at enqueue time so a task can tell
+    // whether newer inbound from the same phone is already waiting behind it.
+    const queuePosition = (pendingByPhone.get(msg.from) ?? 0) + 1;
+    pendingByPhone.set(msg.from, queuePosition);
+    const task = prev.then(async () => {
+      // Newer inbound queued → this turn is superseded and stops sending (burst merge).
+      const shouldSkip = () => (pendingByPhone.get(msg.from) ?? 0) > queuePosition;
+      const pacer = createTurnPacer(shouldSkip);
+
+      try {
+        const optOutRequest = msg.type === 'text' && isOptOutMessage(msg.text);
+
+        // Inbound routing precedence: live bridge session > post-handoff notify > bot.
+        // Opt-out requests always use the bot path so compliance state is set.
+        if (!optOutRequest && await forwardBridgeMessage(repos, msg)) return;
+        if (!optOutRequest && await notifyAssignedLineIfDormant(repos, msg)) return;
+        if (!optOutRequest && await forwardPostHandoffMedia(repos, msg)) return;
+        // Bot is silenced for this customer (/stopbot). Persist the inbound so
+        // it stays visible in lead history, but never generate a bot reply.
+        if (!optOutRequest && repos.conversation.getMode(msg.from) === 'human_only') {
+          repos.message.addMessage({
+            whatsapp_message_id: msg.id,
+            customer_phone: msg.from,
+            direction: 'inbound',
+            message_type: msg.type,
+            body: msg.text || '',
+            created_at: new Date().toISOString(),
+            raw_json: null,
+          });
+          return;
+        }
+        // Non-text inbound never reaches the bot path, so persist it here for the
+        // operator transcript. Shape matches the bridge/handoff/human_only sites
+        // above (`body` is the WhatsApp caption); `media_id` is what lets a replay
+        // re-download the photo.
+        //
+        // Note: this advances `getLastInboundAt`, which is intentional — Meta
+        // measures the 24h service window from ANY customer message, so ignoring
+        // photos under-counted it. Follow-up schedules therefore shift later,
+        // never earlier.
+        if (msg.type !== 'text') {
+          repos.message.addMessage({
+            whatsapp_message_id: msg.id,
+            customer_phone: msg.from,
+            direction: 'inbound',
+            message_type: msg.type,
+            body: msg.text || '',
+            created_at: new Date().toISOString(),
+            raw_json: null,
+            media_id: msg.media?.id,
+          });
+          // A document reaching here has no assigned agent, so the forwarders
+          // above declined it. It is usually a payment receipt: tell the owner
+          // rather than leaving it to be found in the transcript.
+          if (msg.type === 'document' && msg.media && env.TELEGRAM_CHAT_ID) {
+            await relayCustomerDocument(
+              repos,
+              msg,
+              env.TELEGRAM_CHAT_ID,
+              bridgeMessages.newCustomerDocument(msg.from, msg.text),
+              bridgeMessages.customerDocumentFailed(msg.from),
+            );
+          }
+          return;
+        }
+
+        const handoffReply = await forwardPostHandoffMessage(repos, msg);
+        if (handoffReply !== null) {
+          let sent = false;
+          try {
+             if (!await pacer.pace()) return;
+            await sendText(msg.from, handoffReply);
+            sent = true;
+          } catch (err) {
+            logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'handoff_reply' });
+          }
+          if (sent) {
+            repos.message.addMessage({
+              customer_phone: msg.from,
+              direction: 'outbound',
+              message_type: 'text',
+              body: handoffReply,
+              created_at: new Date().toISOString(),
+            });
+          }
+          return;
+        }
+
+        // Classify consent only after every human/bridge/handoff route declined
+        // the message. A bare "si" sent to a human agent must never activate
+        // recurring marketing. The message still flows through the bot so the
+        // LLM owns the acknowledgment text (AGENTS.md invariant 8).
+        let consentAcceptedThisTurn = false;
+        let consentDeclinedThisTurn = false;
+        let consentDecisionStored = false;
+        if (!optOutRequest) {
+          const subscription = repos.followupSubscription.getByPhone(msg.from);
+          const decision = subscription?.status === 'pending'
+            ? classifyPendingConsentReply(msg.text, isConsentAskSuperseded(repos, msg.from, subscription))
+            : 'ambiguous';
+          if (subscription?.status === 'pending' && decision !== 'ambiguous') {
+            // The inbound is stored inside the same transaction as the decision so
+            // the audit trail can never show a consent change without its message.
+            repos.runInTransaction(() => {
+              repos.message.addMessage({
+                whatsapp_message_id: msg.id,
+                customer_phone: msg.from,
+                direction: 'inbound',
+                message_type: 'text',
+                body: msg.text,
+                created_at: new Date().toISOString(),
+                raw_json: null,
+              });
+              if (decision === 'affirm') {
+                repos.followupSubscription.affirm(msg.from, msg.id, 'customer_reply');
+              } else {
+                repos.followupSubscription.decline(msg.from, msg.id);
+              }
+              // Every permission change appends one row: the live subscription is
+              // mutable, so only this ledger can answer "when, and from which ask?".
+              repos.followupConsentGrant.record({
+                customer_phone: msg.from,
+                decision,
+                decided_at: new Date().toISOString(),
+                inbound_message_id: msg.id,
+                source: 'customer_reply',
+                ask_cycle_key: consentCycleKey(subscription.consent_session),
+                app_version: env.APP_VERSION,
+              });
+            });
+            consentAcceptedThisTurn = decision === 'affirm';
+            consentDeclinedThisTurn = decision === 'decline';
+            consentDecisionStored = true;
+            logger.info({ phone: msg.from, decision }, '[FOLLOWUP] consent decision recorded');
+          }
+        }
+
+        let result;
+        try {
+          result = await processMessage({
+            repos,
+            customerPhone: msg.from,
+            message: msg.text,
+            messageId: msg.id,
+            consentAcceptedThisTurn,
+            consentDeclinedThisTurn,
+            storeInbound: !consentDecisionStored,
+          });
+        } catch (err) {
+          logSystemError('webhook_process', 'error', err, { phone: msg.from });
+          const humanFallback = systemErrorRetry(repos, msg.from);
+          let sent = false;
+          try {
+            if (shouldSkip()) return;
+            await sendText(msg.from, humanFallback);
+            sent = true;
+          } catch (sendErr) {
+            logSystemError('whatsapp_send', 'error', sendErr, { phone: msg.from, flow: 'crash_fallback' });
+          }
+          if (sent) {
+            repos.message.addMessage({
+              customer_phone: msg.from,
+              direction: 'outbound',
+              message_type: 'text',
+              body: humanFallback,
+              created_at: new Date().toISOString(),
+            });
+            const conv = repos.conversation.getByPhone(msg.from);
+            try {
+              await sendAlert({
+                customerPhone: msg.from,
+                score: repos.conversation.getLeadScore(msg.from),
+                intent: 'system_error',
+                message: msg.text,
+                name: String(conv?.collected_name ?? 'unknown'),
+                date: String(conv?.collected_date ?? 'unknown'),
+                people: String(conv?.collected_people ?? 'unknown'),
+                transport: String(conv?.collected_transport_need ?? 'unknown'),
+              }, repos);
+            } catch (alertErr) {
+              logSystemError('alert_send', 'error', alertErr, { phone: msg.from, alertType: 'system_error' });
+            }
+          }
+          return;
+        }
+
+        if (result.shouldSendReply) {
+          let sent = false;
+
+          logger.info({ phone: msg.from, replyLen: result.reply.length, usedAi: result.usedAi, score: result.leadScore, alert: result.shouldAlertOwner, image: result.shouldSendImage, requestedPhotos: result.requestedGalleryImages?.length ?? 0 }, '[WEBHOOK] bot reply triggered');
+
+          // Explicitly requested gallery photos. Ordering matters: the reply's
+          // single continuation question must render UNDER the photos. A text
+          // message sent after the images cannot guarantee that — WhatsApp
+          // downloads every `image.link` before delivering, so the text
+          // overtakes them (same reason the contextual path below captions its
+          // photo). The last photo therefore carries the reply as its caption;
+          // the rest go captionless. If the reply is too long to caption or that
+          // last send fails, the text fallback below still delivers it.
+          //
+          // Claims are taken up front so the caption can land on the LAST
+          // SUCCESSFULLY CLAIMED photo. Picking it by array index instead would
+          // lose the caption whenever that one photo's claim is refused, and the
+          // reply would fall back to a trailing text — the exact ordering the
+          // caption exists to prevent.
+          const bridgeActiveAtDelivery = isBridgeActive(repos, msg.from);
+          // A price/switch turn owns its plan card; a proactive first-selection
+          // gallery must not displace it. Only an explicit customer photo/brochure
+          // request keeps gallery priority. The card is resolved here and reused
+          // below, so both delivery paths can never select different media.
+          const cardTurn = showsPlanCard(result);
+          const resolvedReplyImage = bridgeActiveAtDelivery
+            ? null
+            : resolveReplyCarryingImage(repos, msg.from, result);
+          const proactiveGallerySuppressed = cardTurn
+            && resolvedReplyImage != null
+            && result.galleryRequestedByCustomer !== true;
+          const requestedGallery = bridgeActiveAtDelivery || proactiveGallerySuppressed
+            ? []
+            : (result.requestedGalleryImages ?? []);
+          if (bridgeActiveAtDelivery && (result.requestedGalleryImages?.length ?? 0) > 0) {
+            logger.info({ phone: msg.from }, '[WEBHOOK] requested photos cancelled — bridge activated during reply generation');
+          }
+          const claimedGallery: { url: string; reservationId: number }[] = [];
+          for (const imageUrl of requestedGallery) {
+            if (isBridgeActive(repos, msg.from)) break;
+            if (!canSendImage(repos, msg.from)) break;
+            if (remainingGalleryImageBudget(repos, msg.from) <= claimedGallery.length) break;
+            const mediaId = galleryMediaIdFromUrl(imageUrl);
+            if (mediaId == null) continue;
+            const reservationId = reserveRequestedGalleryImageSend(repos, msg.from, mediaId, msg.id);
+            if (reservationId == null) continue;
+            claimedGallery.push({ url: imageUrl, reservationId });
+          }
+          if (requestedGallery.length > 0 && claimedGallery.length === 0) {
+            // The reply was written on the promise of photos; every claim was
+            // refused, so it ships alone. Visible instead of silent.
+            logger.warn({ phone: msg.from, requested: requestedGallery.length }, '[WEBHOOK] every requested photo was refused by media claims — reply ships without them');
+          }
+
+          // `claimedGallery.length` first so a reply with no photos never touches
+          // MAX_IMAGE_CAPTION_CHARS — this is the common path.
+          const captionIndex = claimedGallery.length > 0 && result.reply.length <= MAX_IMAGE_CAPTION_CHARS
+            ? claimedGallery.length - 1
+            : -1;
+          let galleryDeliveryStarted = false;
+          let finishGalleryWithoutPacing = false;
+          for (const [index, claim] of claimedGallery.entries()) {
+            const caption = index === captionIndex ? result.reply : '';
+            try {
+              if (isBridgeActive(repos, msg.from)) {
+                for (const pending of claimedGallery.slice(index)) releaseImageReservation(repos, pending.reservationId);
+                break;
+              }
+              if (!finishGalleryWithoutPacing && !await pacer.pace()) {
+                if (!galleryDeliveryStarted) {
+                  for (const pending of claimedGallery.slice(index)) releaseImageReservation(repos, pending.reservationId);
+                  break;
+                }
+                // Once one photo may have reached the customer, finish the burst
+                // atomically so the captioned reply is never stranded.
+                finishGalleryWithoutPacing = true;
+              }
+              if (isBridgeActive(repos, msg.from)) {
+                for (const pending of claimedGallery.slice(index)) releaseImageReservation(repos, pending.reservationId);
+                break;
+              }
+              await sendImageUrl(msg.from, claim.url, caption);
+              galleryDeliveryStarted = true;
+              if (caption) sent = true;
+              repos.message.addMessage({
+                customer_phone: msg.from,
+                direction: 'outbound',
+                message_type: 'image',
+                body: '',
+                created_at: new Date().toISOString(),
+              });
+              recordOutboundMedia(repos, {
+                phone: msg.from,
+                url: claim.url,
+                mediaId: galleryMediaIdFromUrl(claim.url) ?? claim.url,
+                caption,
+                carriedReply: index === captionIndex,
+                flow: 'requested_gallery',
+                turnInboundMessageId: msg.id,
+                sequence: index,
+              });
+            } catch (err) {
+              // An uncertain delivery is terminal: Meta may still deliver the
+              // captioned photo, so re-sending the reply as text would show it
+              // twice. Keep the claim and treat the reply as sent.
+              const uncertain = err instanceof WhatsAppSendError && err.deliveryUncertain;
+              if (!uncertain) releaseImageReservation(repos, claim.reservationId);
+              if (uncertain) galleryDeliveryStarted = true;
+              if (caption && uncertain) sent = true;
+              logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'requested_gallery_image' });
+            }
+          }
+          if (galleryDeliveryStarted) markLlmGalleryShown(repos, msg.from);
+
+          // Deliver the reply as the caption of one photo, so the closing question
+          // always renders under the image. Two separate messages cannot guarantee
+          // that order: WhatsApp downloads `image.link` before delivering, so a text
+          // sent afterwards arrives first. On a price turn the plan card carries the
+          // reply; otherwise the themed contextual photo does (the engine never
+          // produces both). The reply is still recorded as an outbound text below,
+          // keeping LLM history identical however it was delivered.
+          //
+          // Suppressed on a requested-gallery turn: the last requested photo
+          // already carries the reply, and adding the plan card on top would be a
+          // media flood. Logged because a price turn silently loses its card.
+          const replyImage = bridgeActiveAtDelivery || requestedGallery.length > 0
+            ? null
+            : resolvedReplyImage;
+          if (requestedGallery.length > 0 && showsPlanCard(result)) {
+            logger.info({ phone: msg.from }, '[WEBHOOK] plan card suppressed — requested gallery carries this reply');
+          }
+          if (proactiveGallerySuppressed && (result.requestedGalleryImages?.length ?? 0) > 0) {
+            logger.info({ phone: msg.from }, '[WEBHOOK] proactive gallery suppressed — plan card carries this reply');
+          }
+          let replyImageAttempted = false;
+          // Comparison turn: the other plans' cards go first, so the reply still lands
+          // last under its own card. Each card keeps its own 72h claim.
+          for (const card of replyImage?.leadingCards ?? []) {
+            if (isBridgeActive(repos, msg.from) || !canSendImage(repos, msg.from)) break;
+            const reservationId = reserveImageSend(repos, msg.from, card.mediaId);
+            if (reservationId == null) continue;
+            try {
+              if (!galleryDeliveryStarted && !await pacer.pace()) {
+                releaseImageReservation(repos, reservationId);
+                break;
+              }
+              await sendImageUrl(msg.from, card.url, card.caption);
+              galleryDeliveryStarted = true;
+              repos.message.addMessage({
+                customer_phone: msg.from,
+                direction: 'outbound',
+                message_type: 'image',
+                body: card.caption,
+                created_at: new Date().toISOString(),
+              });
+              recordOutboundMedia(repos, {
+                phone: msg.from,
+                url: card.url,
+                mediaId: card.mediaId,
+                caption: card.caption,
+                carriedReply: false,
+                flow: 'price_image',
+                turnInboundMessageId: msg.id,
+              });
+            } catch (err) {
+              const uncertain = err instanceof WhatsAppSendError && err.deliveryUncertain;
+              if (!uncertain) releaseImageReservation(repos, reservationId);
+              if (uncertain) galleryDeliveryStarted = true;
+              logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'price_image_compare' });
+            }
+          }
+          // `.length` counts UTF-16 units while Meta counts characters, so surrogate
+          // pairs (emoji) make this guard conservative — never permissive.
+          if (replyImage
+            && result.reply.length <= MAX_IMAGE_CAPTION_CHARS
+            && !isBridgeActive(repos, msg.from)
+            && canSendImage(repos, msg.from)) {
+            const reservationId = reserveImageSend(repos, msg.from, replyImage.mediaId);
+            if (reservationId != null) {
+              replyImageAttempted = true;
+              try {
+                if (!await pacer.pace()) {
+                  releaseImageReservation(repos, reservationId);
+                } else if (isBridgeActive(repos, msg.from)) {
+                  releaseImageReservation(repos, reservationId);
+                } else {
+                  await sendImageUrl(msg.from, replyImage.url, result.reply);
+                  sent = true;
+                  recordOutboundMedia(repos, {
+                    phone: msg.from,
+                    url: replyImage.url,
+                    mediaId: replyImage.mediaId,
+                    caption: result.reply,
+                    carriedReply: true,
+                    flow: replyImage.flow,
+                    turnInboundMessageId: msg.id,
+                  });
+                }
+              } catch (err) {
+                // An uncertain delivery is terminal (see sendTextWithId): Meta may
+                // hold the message, so re-sending the same copy as text would show
+                // the customer the reply twice. Keep the claim and treat it as sent.
+                const uncertain = err instanceof WhatsAppSendError && err.deliveryUncertain;
+                if (!uncertain) releaseImageReservation(repos, reservationId);
+                sent = uncertain;
+                logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: replyImage.flow });
+              }
+            }
+          }
+
+          // Plain text when there is no image, the reply is too long to caption,
+          // or the image send failed — the reply must never be lost.
+          if (!sent) {
+            try {
+              // Once a gallery photo may have shipped, the reply is part of that
+              // atomic burst and cannot be cancelled by a newer inbound.
+              if (galleryDeliveryStarted || await pacer.pace()) {
+                await sendText(msg.from, result.reply);
+                sent = true;
+              }
+            } catch (err) {
+              logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'bot_reply' });
+            }
+          }
+
+          if (sent) {
+            repos.runInTransaction(() => {
+              repos.message.addMessage({
+                customer_phone: msg.from,
+                direction: 'outbound',
+                message_type: 'text',
+                body: result.reply,
+                created_at: new Date().toISOString(),
+              });
+              if (result.outboundDateAction === 'asked') repos.conversation.setDateAsked(msg.from);
+              if (result.outboundDateAction === 'options_offered') repos.conversation.setDateOptionsOffered(msg.from);
+            });
+
+            // Only when the plan card did NOT already carry the reply as its caption
+            // (reply too long to caption, or no claim available). Otherwise this
+            // would send the same card twice. Reuses the image resolved above so
+            // both paths can never disagree on which card to show.
+            if (showsPlanCard(result) && !replyImageAttempted && !isBridgeActive(repos, msg.from)) {
+              const image = replyImage;
+              const reservationId = image && canSendImage(repos, msg.from)
+                ? reserveImageSend(repos, msg.from, image.mediaId)
+                : null;
+              if (image && reservationId != null) {
+                const caption = image.fallbackCaption;
+                  let priceSent = false;
+                  try {
+                    if (!await pacer.pace()) {
+                      releaseImageReservation(repos, reservationId);
+                    } else if (isBridgeActive(repos, msg.from)) {
+                      releaseImageReservation(repos, reservationId);
+                    } else {
+                      await sendImageUrl(msg.from, image.url, caption);
+                      priceSent = true;
+                    }
+                  } catch (err) {
+                  if (!(err instanceof WhatsAppSendError) || !err.deliveryUncertain) releaseImageReservation(repos, reservationId);
+                  logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'price_image' });
+                }
+                if (priceSent) {
+                  repos.message.addMessage({
+                    customer_phone: msg.from,
+                    direction: 'outbound',
+                    message_type: 'image',
+                    body: caption,
+                    created_at: new Date().toISOString(),
+                  });
+                  recordOutboundMedia(repos, {
+                    phone: msg.from,
+                    url: image.url,
+                    mediaId: image.mediaId,
+                    caption,
+                    carriedReply: false,
+                    flow: 'price_image_fallback',
+                    turnInboundMessageId: msg.id,
+                  });
+                }
+              }
+            }
+
+            if (result.shouldSendImage && !showsPlanCard(result) && !isBridgeActive(repos, msg.from)) {
+              const skills = getSkills();
+              const collectedPlan = repos.conversation.getCollectedPlan(msg.from);
+              const experienceId = resolveExperience(skills, repos.conversation.getSelectedExperienceId(msg.from)).id;
+              const image = selectPlanImage(getDynamicPlanImages(skills), collectedPlan, experienceId);
+              const reservationId = image && canSendImage(repos, msg.from)
+                ? reserveImageSend(repos, msg.from, image.id)
+                : null;
+              if (image && reservationId != null) {
+                try {
+                  if (!await pacer.pace()) {
+                    releaseImageReservation(repos, reservationId);
+                  } else if (isBridgeActive(repos, msg.from)) {
+                    releaseImageReservation(repos, reservationId);
+                  } else {
+                    await sendImageUrl(msg.from, image.url, image.caption);
+                    recordOutboundMedia(repos, {
+                      phone: msg.from,
+                      url: image.url,
+                      mediaId: image.id,
+                      caption: image.caption,
+                      carriedReply: false,
+                      flow: 'ai_image',
+                      turnInboundMessageId: msg.id,
+                    });
+                  }
+                } catch (err) {
+                  if (!(err instanceof WhatsAppSendError) || !err.deliveryUncertain) releaseImageReservation(repos, reservationId);
+                  logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'ai_image' });
+                }
+              }
+            }
+
+          }
+        }
+
+        // Outside the reply branch on purpose: an alert must fire even when the
+        // engine produces no reply (limit_loop, silent handoffs) or the send failed.
+        if (result.shouldAlertOwner) {
+          const conversation = repos.conversation.getByPhone(msg.from);
+          try {
+            const alertReason = result.ownerAlertType === 'media_marker_unhonoured'
+              ? `Pidió ${isPlanBrochureRequest(msg.text) ? 'brochure' : 'fotos'} — no se pudo enviar`
+              : result.ownerAlertType === 'quote_mismatch_blocked'
+                ? 'Cotización bloqueada: la cifra del bot no coincide con el calculador. Revisa y cotiza a mano.'
+                : undefined;
+            const delivered = await sendAlert({
+              customerPhone: msg.from,
+              score: result.leadScore,
+              intent: result.ownerAlertType ?? 'lead',
+              availabilityRequest: result.availabilityRequest,
+              message: msg.text,
+              name: String(conversation?.collected_name ?? 'unknown'),
+              date: String(conversation?.collected_date ?? 'unknown'),
+              people: String(conversation?.collected_people ?? 'unknown'),
+              transport: String(conversation?.collected_transport_need ?? 'unknown'),
+              reason: alertReason,
+            }, repos);
+            // sendAlert() returning false means every configured channel (assigned
+            // line, fallback owner chat, or ALERT_CHANNEL) failed to deliver — the
+            // owner never learns about this lead. That must not fail silently: log
+            // it as a system error (critical pages the owner via a separate ops
+            // channel, deduped hourly) with routing context but no secrets.
+            if (!delivered) {
+              logSystemError(
+                'alert_send',
+                'critical',
+                new Error('Owner alert produced no delivered channel'),
+                { phone: msg.from, alertType: result.ownerAlertType, alertChannel: env.ALERT_CHANNEL },
+              );
+            }
+          } catch (err) {
+            logSystemError('alert_send', 'error', err, { phone: msg.from, alertType: result.ownerAlertType });
+          }
+        }
+      } catch (err) {
+        // Anything that escapes the turn (routing, send, persistence) used to be a
+        // log line only: no system_errors row, no owner page, and the message was
+        // already marked processed, so it was never retried. Make it recoverable.
+        logSystemError('webhook_turn', 'error', err, { phone: msg.from, itemType: msg.type });
+        void reportTurnFailure(msg.from, 'error').catch(() => {});
+      }
+    });
+    const queuedTask = withTurnDeadline(task, msg).catch(() => {});
+    processingPhones.set(msg.from, queuedTask);
+    void queuedTask.finally(() => {
+      if (processingPhones.get(msg.from) === queuedTask) processingPhones.delete(msg.from);
+      if (pendingByPhone.get(msg.from) === queuePosition) pendingByPhone.delete(msg.from);
+    });
+  }
+  return enqueued;
+}
+
 export async function whatsappWebhookRoutes(app: FastifyInstance, opts: { repos: Repositories }): Promise<void> {
   const repos = opts.repos;
 
@@ -832,7 +1564,16 @@ export async function whatsappWebhookRoutes(app: FastifyInstance, opts: { repos:
     reply.code(200).send({ ok: true });
 
     recordWebhookPost();
-    const { messages, skipped } = extractWebhookItems(req.body);
+    const { messages, skipped, quarantined } = extractWebhookItems(req.body);
+    for (const item of quarantined) {
+      // Keep the raw item so a fix can replay this customer (/replayskipped).
+      // A quarantine write failure must never break the rest of the POST.
+      try {
+        repos.webhookQuarantine.insert({ sender: item.sender, reason: item.reason, fields: item.fields, rawJson: item.rawJson });
+      } catch (err) {
+        logSystemError('webhook_quarantine', 'warning', err, { flow: 'insert', reason: item.reason });
+      }
+    }
     recordWebhookMessages(messages.length);
     // Skips used to be invisible: the payload was discarded with no log, no row
     // and no dedupe entry, so a lost customer could only ever be found by them
@@ -858,7 +1599,7 @@ export async function whatsappWebhookRoutes(app: FastifyInstance, opts: { repos:
         reactionCount += 1;
         continue;
       }
-      const key = `${skip.level}:${skip.reason}:${skip.messageType ?? ''}`;
+      const key = `${skip.level}:${skip.reason}:${skip.messageType ?? ''}:${skip.fields ?? ''}`;
       const existing = skipCounts.get(key);
       if (existing) existing.count += 1;
       else skipCounts.set(key, { skip, count: 1 });
@@ -873,578 +1614,13 @@ export async function whatsappWebhookRoutes(app: FastifyInstance, opts: { repos:
       logSystemError('webhook_parse', 'warning', new Error(skip.reason), {
         level: skip.level,
         itemType: skip.messageType,
+        fields: skip.fields,
         count,
       });
-      void reportWebhookSkip(skip.reason, skip.messageType);
+      void reportWebhookSkip(skip.reason, skip.messageType, skip.fields);
     }
     if (messages.length === 0) return;
 
-    for (const msg of messages) {
-      logger.info({ from: msg.from, type: msg.type, msgId: msg.id, textLen: msg.type === 'text' ? msg.text.length : undefined }, '[WEBHOOK] incoming WhatsApp message');
-      if (!isWebhookSenderAllowed(msg.from)) {
-        logger.info({ from: msg.from }, '[WEBHOOK] ignored non-owner sender (WEBHOOK_OWNER_ONLY_ENABLED)');
-        continue;
-      }
-      if (repos.dedupe.isProcessed(msg.id)) continue;
-
-      repos.dedupe.markProcessed(msg.id);
-      if (msg.referral) recordAdReferral(repos, msg.from, msg.referral);
-      const prev = processingPhones.get(msg.from) ?? Promise.resolve();
-      // Queue position is claimed synchronously at enqueue time so a task can tell
-      // whether newer inbound from the same phone is already waiting behind it.
-      const queuePosition = (pendingByPhone.get(msg.from) ?? 0) + 1;
-      pendingByPhone.set(msg.from, queuePosition);
-      const task = prev.then(async () => {
-        // Newer inbound queued → this turn is superseded and stops sending (burst merge).
-        const shouldSkip = () => (pendingByPhone.get(msg.from) ?? 0) > queuePosition;
-        const pacer = createTurnPacer(shouldSkip);
-
-        try {
-          const optOutRequest = msg.type === 'text' && isOptOutMessage(msg.text);
-
-          // Inbound routing precedence: live bridge session > post-handoff notify > bot.
-          // Opt-out requests always use the bot path so compliance state is set.
-          if (!optOutRequest && await forwardBridgeMessage(repos, msg)) return;
-          if (!optOutRequest && await notifyAssignedLineIfDormant(repos, msg)) return;
-          if (!optOutRequest && await forwardPostHandoffMedia(repos, msg)) return;
-          // Bot is silenced for this customer (/stopbot). Persist the inbound so
-          // it stays visible in lead history, but never generate a bot reply.
-          if (!optOutRequest && repos.conversation.getMode(msg.from) === 'human_only') {
-            repos.message.addMessage({
-              whatsapp_message_id: msg.id,
-              customer_phone: msg.from,
-              direction: 'inbound',
-              message_type: msg.type,
-              body: msg.text || '',
-              created_at: new Date().toISOString(),
-              raw_json: null,
-            });
-            return;
-          }
-          // Non-text inbound never reaches the bot path, so persist it here for the
-          // operator transcript. Shape matches the bridge/handoff/human_only sites
-          // above (`body` is the WhatsApp caption); `media_id` is what lets a replay
-          // re-download the photo.
-          //
-          // Note: this advances `getLastInboundAt`, which is intentional — Meta
-          // measures the 24h service window from ANY customer message, so ignoring
-          // photos under-counted it. Follow-up schedules therefore shift later,
-          // never earlier.
-          if (msg.type !== 'text') {
-            repos.message.addMessage({
-              whatsapp_message_id: msg.id,
-              customer_phone: msg.from,
-              direction: 'inbound',
-              message_type: msg.type,
-              body: msg.text || '',
-              created_at: new Date().toISOString(),
-              raw_json: null,
-              media_id: msg.media?.id,
-            });
-            // A document reaching here has no assigned agent, so the forwarders
-            // above declined it. It is usually a payment receipt: tell the owner
-            // rather than leaving it to be found in the transcript.
-            if (msg.type === 'document' && msg.media && env.TELEGRAM_CHAT_ID) {
-              await relayCustomerDocument(
-                repos,
-                msg,
-                env.TELEGRAM_CHAT_ID,
-                bridgeMessages.newCustomerDocument(msg.from, msg.text),
-                bridgeMessages.customerDocumentFailed(msg.from),
-              );
-            }
-            return;
-          }
-
-          const handoffReply = await forwardPostHandoffMessage(repos, msg);
-          if (handoffReply !== null) {
-            let sent = false;
-            try {
-               if (!await pacer.pace()) return;
-              await sendText(msg.from, handoffReply);
-              sent = true;
-            } catch (err) {
-              logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'handoff_reply' });
-            }
-            if (sent) {
-              repos.message.addMessage({
-                customer_phone: msg.from,
-                direction: 'outbound',
-                message_type: 'text',
-                body: handoffReply,
-                created_at: new Date().toISOString(),
-              });
-            }
-            return;
-          }
-
-          // Classify consent only after every human/bridge/handoff route declined
-          // the message. A bare "si" sent to a human agent must never activate
-          // recurring marketing. The message still flows through the bot so the
-          // LLM owns the acknowledgment text (AGENTS.md invariant 8).
-          let consentAcceptedThisTurn = false;
-          let consentDeclinedThisTurn = false;
-          let consentDecisionStored = false;
-          if (!optOutRequest) {
-            const subscription = repos.followupSubscription.getByPhone(msg.from);
-            const decision = subscription?.status === 'pending'
-              ? classifyPendingConsentReply(msg.text, isConsentAskSuperseded(repos, msg.from, subscription))
-              : 'ambiguous';
-            if (subscription?.status === 'pending' && decision !== 'ambiguous') {
-              // The inbound is stored inside the same transaction as the decision so
-              // the audit trail can never show a consent change without its message.
-              repos.runInTransaction(() => {
-                repos.message.addMessage({
-                  whatsapp_message_id: msg.id,
-                  customer_phone: msg.from,
-                  direction: 'inbound',
-                  message_type: 'text',
-                  body: msg.text,
-                  created_at: new Date().toISOString(),
-                  raw_json: null,
-                });
-                if (decision === 'affirm') {
-                  repos.followupSubscription.affirm(msg.from, msg.id, 'customer_reply');
-                } else {
-                  repos.followupSubscription.decline(msg.from, msg.id);
-                }
-                // Every permission change appends one row: the live subscription is
-                // mutable, so only this ledger can answer "when, and from which ask?".
-                repos.followupConsentGrant.record({
-                  customer_phone: msg.from,
-                  decision,
-                  decided_at: new Date().toISOString(),
-                  inbound_message_id: msg.id,
-                  source: 'customer_reply',
-                  ask_cycle_key: consentCycleKey(subscription.consent_session),
-                  app_version: env.APP_VERSION,
-                });
-              });
-              consentAcceptedThisTurn = decision === 'affirm';
-              consentDeclinedThisTurn = decision === 'decline';
-              consentDecisionStored = true;
-              logger.info({ phone: msg.from, decision }, '[FOLLOWUP] consent decision recorded');
-            }
-          }
-
-          let result;
-          try {
-            result = await processMessage({
-              repos,
-              customerPhone: msg.from,
-              message: msg.text,
-              messageId: msg.id,
-              consentAcceptedThisTurn,
-              consentDeclinedThisTurn,
-              storeInbound: !consentDecisionStored,
-            });
-          } catch (err) {
-            logSystemError('webhook_process', 'error', err, { phone: msg.from });
-            const humanFallback = systemErrorRetry(repos, msg.from);
-            let sent = false;
-            try {
-              if (shouldSkip()) return;
-              await sendText(msg.from, humanFallback);
-              sent = true;
-            } catch (sendErr) {
-              logSystemError('whatsapp_send', 'error', sendErr, { phone: msg.from, flow: 'crash_fallback' });
-            }
-            if (sent) {
-              repos.message.addMessage({
-                customer_phone: msg.from,
-                direction: 'outbound',
-                message_type: 'text',
-                body: humanFallback,
-                created_at: new Date().toISOString(),
-              });
-              const conv = repos.conversation.getByPhone(msg.from);
-              try {
-                await sendAlert({
-                  customerPhone: msg.from,
-                  score: repos.conversation.getLeadScore(msg.from),
-                  intent: 'system_error',
-                  message: msg.text,
-                  name: String(conv?.collected_name ?? 'unknown'),
-                  date: String(conv?.collected_date ?? 'unknown'),
-                  people: String(conv?.collected_people ?? 'unknown'),
-                  transport: String(conv?.collected_transport_need ?? 'unknown'),
-                }, repos);
-              } catch (alertErr) {
-                logSystemError('alert_send', 'error', alertErr, { phone: msg.from, alertType: 'system_error' });
-              }
-            }
-            return;
-          }
-
-          if (result.shouldSendReply) {
-            let sent = false;
-
-            logger.info({ phone: msg.from, replyLen: result.reply.length, usedAi: result.usedAi, score: result.leadScore, alert: result.shouldAlertOwner, image: result.shouldSendImage, requestedPhotos: result.requestedGalleryImages?.length ?? 0 }, '[WEBHOOK] bot reply triggered');
-
-            // Explicitly requested gallery photos. Ordering matters: the reply's
-            // single continuation question must render UNDER the photos. A text
-            // message sent after the images cannot guarantee that — WhatsApp
-            // downloads every `image.link` before delivering, so the text
-            // overtakes them (same reason the contextual path below captions its
-            // photo). The last photo therefore carries the reply as its caption;
-            // the rest go captionless. If the reply is too long to caption or that
-            // last send fails, the text fallback below still delivers it.
-            //
-            // Claims are taken up front so the caption can land on the LAST
-            // SUCCESSFULLY CLAIMED photo. Picking it by array index instead would
-            // lose the caption whenever that one photo's claim is refused, and the
-            // reply would fall back to a trailing text — the exact ordering the
-            // caption exists to prevent.
-            const bridgeActiveAtDelivery = isBridgeActive(repos, msg.from);
-            // A price/switch turn owns its plan card; a proactive first-selection
-            // gallery must not displace it. Only an explicit customer photo/brochure
-            // request keeps gallery priority. The card is resolved here and reused
-            // below, so both delivery paths can never select different media.
-            const cardTurn = showsPlanCard(result);
-            const resolvedReplyImage = bridgeActiveAtDelivery
-              ? null
-              : resolveReplyCarryingImage(repos, msg.from, result);
-            const proactiveGallerySuppressed = cardTurn
-              && resolvedReplyImage != null
-              && result.galleryRequestedByCustomer !== true;
-            const requestedGallery = bridgeActiveAtDelivery || proactiveGallerySuppressed
-              ? []
-              : (result.requestedGalleryImages ?? []);
-            if (bridgeActiveAtDelivery && (result.requestedGalleryImages?.length ?? 0) > 0) {
-              logger.info({ phone: msg.from }, '[WEBHOOK] requested photos cancelled — bridge activated during reply generation');
-            }
-            const claimedGallery: { url: string; reservationId: number }[] = [];
-            for (const imageUrl of requestedGallery) {
-              if (isBridgeActive(repos, msg.from)) break;
-              if (!canSendImage(repos, msg.from)) break;
-              if (remainingGalleryImageBudget(repos, msg.from) <= claimedGallery.length) break;
-              const mediaId = galleryMediaIdFromUrl(imageUrl);
-              if (mediaId == null) continue;
-              const reservationId = reserveRequestedGalleryImageSend(repos, msg.from, mediaId, msg.id);
-              if (reservationId == null) continue;
-              claimedGallery.push({ url: imageUrl, reservationId });
-            }
-            if (requestedGallery.length > 0 && claimedGallery.length === 0) {
-              // The reply was written on the promise of photos; every claim was
-              // refused, so it ships alone. Visible instead of silent.
-              logger.warn({ phone: msg.from, requested: requestedGallery.length }, '[WEBHOOK] every requested photo was refused by media claims — reply ships without them');
-            }
-
-            // `claimedGallery.length` first so a reply with no photos never touches
-            // MAX_IMAGE_CAPTION_CHARS — this is the common path.
-            const captionIndex = claimedGallery.length > 0 && result.reply.length <= MAX_IMAGE_CAPTION_CHARS
-              ? claimedGallery.length - 1
-              : -1;
-            let galleryDeliveryStarted = false;
-            let finishGalleryWithoutPacing = false;
-            for (const [index, claim] of claimedGallery.entries()) {
-              const caption = index === captionIndex ? result.reply : '';
-              try {
-                if (isBridgeActive(repos, msg.from)) {
-                  for (const pending of claimedGallery.slice(index)) releaseImageReservation(repos, pending.reservationId);
-                  break;
-                }
-                if (!finishGalleryWithoutPacing && !await pacer.pace()) {
-                  if (!galleryDeliveryStarted) {
-                    for (const pending of claimedGallery.slice(index)) releaseImageReservation(repos, pending.reservationId);
-                    break;
-                  }
-                  // Once one photo may have reached the customer, finish the burst
-                  // atomically so the captioned reply is never stranded.
-                  finishGalleryWithoutPacing = true;
-                }
-                if (isBridgeActive(repos, msg.from)) {
-                  for (const pending of claimedGallery.slice(index)) releaseImageReservation(repos, pending.reservationId);
-                  break;
-                }
-                await sendImageUrl(msg.from, claim.url, caption);
-                galleryDeliveryStarted = true;
-                if (caption) sent = true;
-                repos.message.addMessage({
-                  customer_phone: msg.from,
-                  direction: 'outbound',
-                  message_type: 'image',
-                  body: '',
-                  created_at: new Date().toISOString(),
-                });
-                recordOutboundMedia(repos, {
-                  phone: msg.from,
-                  url: claim.url,
-                  mediaId: galleryMediaIdFromUrl(claim.url) ?? claim.url,
-                  caption,
-                  carriedReply: index === captionIndex,
-                  flow: 'requested_gallery',
-                  turnInboundMessageId: msg.id,
-                  sequence: index,
-                });
-              } catch (err) {
-                // An uncertain delivery is terminal: Meta may still deliver the
-                // captioned photo, so re-sending the reply as text would show it
-                // twice. Keep the claim and treat the reply as sent.
-                const uncertain = err instanceof WhatsAppSendError && err.deliveryUncertain;
-                if (!uncertain) releaseImageReservation(repos, claim.reservationId);
-                if (uncertain) galleryDeliveryStarted = true;
-                if (caption && uncertain) sent = true;
-                logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'requested_gallery_image' });
-              }
-            }
-            if (galleryDeliveryStarted) markLlmGalleryShown(repos, msg.from);
-
-            // Deliver the reply as the caption of one photo, so the closing question
-            // always renders under the image. Two separate messages cannot guarantee
-            // that order: WhatsApp downloads `image.link` before delivering, so a text
-            // sent afterwards arrives first. On a price turn the plan card carries the
-            // reply; otherwise the themed contextual photo does (the engine never
-            // produces both). The reply is still recorded as an outbound text below,
-            // keeping LLM history identical however it was delivered.
-            //
-            // Suppressed on a requested-gallery turn: the last requested photo
-            // already carries the reply, and adding the plan card on top would be a
-            // media flood. Logged because a price turn silently loses its card.
-            const replyImage = bridgeActiveAtDelivery || requestedGallery.length > 0
-              ? null
-              : resolvedReplyImage;
-            if (requestedGallery.length > 0 && showsPlanCard(result)) {
-              logger.info({ phone: msg.from }, '[WEBHOOK] plan card suppressed — requested gallery carries this reply');
-            }
-            if (proactiveGallerySuppressed && (result.requestedGalleryImages?.length ?? 0) > 0) {
-              logger.info({ phone: msg.from }, '[WEBHOOK] proactive gallery suppressed — plan card carries this reply');
-            }
-            let replyImageAttempted = false;
-            // Comparison turn: the other plans' cards go first, so the reply still lands
-            // last under its own card. Each card keeps its own 72h claim.
-            for (const card of replyImage?.leadingCards ?? []) {
-              if (isBridgeActive(repos, msg.from) || !canSendImage(repos, msg.from)) break;
-              const reservationId = reserveImageSend(repos, msg.from, card.mediaId);
-              if (reservationId == null) continue;
-              try {
-                if (!galleryDeliveryStarted && !await pacer.pace()) {
-                  releaseImageReservation(repos, reservationId);
-                  break;
-                }
-                await sendImageUrl(msg.from, card.url, card.caption);
-                galleryDeliveryStarted = true;
-                repos.message.addMessage({
-                  customer_phone: msg.from,
-                  direction: 'outbound',
-                  message_type: 'image',
-                  body: card.caption,
-                  created_at: new Date().toISOString(),
-                });
-                recordOutboundMedia(repos, {
-                  phone: msg.from,
-                  url: card.url,
-                  mediaId: card.mediaId,
-                  caption: card.caption,
-                  carriedReply: false,
-                  flow: 'price_image',
-                  turnInboundMessageId: msg.id,
-                });
-              } catch (err) {
-                const uncertain = err instanceof WhatsAppSendError && err.deliveryUncertain;
-                if (!uncertain) releaseImageReservation(repos, reservationId);
-                if (uncertain) galleryDeliveryStarted = true;
-                logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'price_image_compare' });
-              }
-            }
-            // `.length` counts UTF-16 units while Meta counts characters, so surrogate
-            // pairs (emoji) make this guard conservative — never permissive.
-            if (replyImage
-              && result.reply.length <= MAX_IMAGE_CAPTION_CHARS
-              && !isBridgeActive(repos, msg.from)
-              && canSendImage(repos, msg.from)) {
-              const reservationId = reserveImageSend(repos, msg.from, replyImage.mediaId);
-              if (reservationId != null) {
-                replyImageAttempted = true;
-                try {
-                  if (!await pacer.pace()) {
-                    releaseImageReservation(repos, reservationId);
-                  } else if (isBridgeActive(repos, msg.from)) {
-                    releaseImageReservation(repos, reservationId);
-                  } else {
-                    await sendImageUrl(msg.from, replyImage.url, result.reply);
-                    sent = true;
-                    recordOutboundMedia(repos, {
-                      phone: msg.from,
-                      url: replyImage.url,
-                      mediaId: replyImage.mediaId,
-                      caption: result.reply,
-                      carriedReply: true,
-                      flow: replyImage.flow,
-                      turnInboundMessageId: msg.id,
-                    });
-                  }
-                } catch (err) {
-                  // An uncertain delivery is terminal (see sendTextWithId): Meta may
-                  // hold the message, so re-sending the same copy as text would show
-                  // the customer the reply twice. Keep the claim and treat it as sent.
-                  const uncertain = err instanceof WhatsAppSendError && err.deliveryUncertain;
-                  if (!uncertain) releaseImageReservation(repos, reservationId);
-                  sent = uncertain;
-                  logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: replyImage.flow });
-                }
-              }
-            }
-
-            // Plain text when there is no image, the reply is too long to caption,
-            // or the image send failed — the reply must never be lost.
-            if (!sent) {
-              try {
-                // Once a gallery photo may have shipped, the reply is part of that
-                // atomic burst and cannot be cancelled by a newer inbound.
-                if (galleryDeliveryStarted || await pacer.pace()) {
-                  await sendText(msg.from, result.reply);
-                  sent = true;
-                }
-              } catch (err) {
-                logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'bot_reply' });
-              }
-            }
-
-            if (sent) {
-              repos.runInTransaction(() => {
-                repos.message.addMessage({
-                  customer_phone: msg.from,
-                  direction: 'outbound',
-                  message_type: 'text',
-                  body: result.reply,
-                  created_at: new Date().toISOString(),
-                });
-                if (result.outboundDateAction === 'asked') repos.conversation.setDateAsked(msg.from);
-                if (result.outboundDateAction === 'options_offered') repos.conversation.setDateOptionsOffered(msg.from);
-              });
-
-              // Only when the plan card did NOT already carry the reply as its caption
-              // (reply too long to caption, or no claim available). Otherwise this
-              // would send the same card twice. Reuses the image resolved above so
-              // both paths can never disagree on which card to show.
-              if (showsPlanCard(result) && !replyImageAttempted && !isBridgeActive(repos, msg.from)) {
-                const image = replyImage;
-                const reservationId = image && canSendImage(repos, msg.from)
-                  ? reserveImageSend(repos, msg.from, image.mediaId)
-                  : null;
-                if (image && reservationId != null) {
-                  const caption = image.fallbackCaption;
-                    let priceSent = false;
-                    try {
-                      if (!await pacer.pace()) {
-                        releaseImageReservation(repos, reservationId);
-                      } else if (isBridgeActive(repos, msg.from)) {
-                        releaseImageReservation(repos, reservationId);
-                      } else {
-                        await sendImageUrl(msg.from, image.url, caption);
-                        priceSent = true;
-                      }
-                    } catch (err) {
-                    if (!(err instanceof WhatsAppSendError) || !err.deliveryUncertain) releaseImageReservation(repos, reservationId);
-                    logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'price_image' });
-                  }
-                  if (priceSent) {
-                    repos.message.addMessage({
-                      customer_phone: msg.from,
-                      direction: 'outbound',
-                      message_type: 'image',
-                      body: caption,
-                      created_at: new Date().toISOString(),
-                    });
-                    recordOutboundMedia(repos, {
-                      phone: msg.from,
-                      url: image.url,
-                      mediaId: image.mediaId,
-                      caption,
-                      carriedReply: false,
-                      flow: 'price_image_fallback',
-                      turnInboundMessageId: msg.id,
-                    });
-                  }
-                }
-              }
-
-              if (result.shouldSendImage && !showsPlanCard(result) && !isBridgeActive(repos, msg.from)) {
-                const skills = getSkills();
-                const collectedPlan = repos.conversation.getCollectedPlan(msg.from);
-                const experienceId = resolveExperience(skills, repos.conversation.getSelectedExperienceId(msg.from)).id;
-                const image = selectPlanImage(getDynamicPlanImages(skills), collectedPlan, experienceId);
-                const reservationId = image && canSendImage(repos, msg.from)
-                  ? reserveImageSend(repos, msg.from, image.id)
-                  : null;
-                if (image && reservationId != null) {
-                  try {
-                    if (!await pacer.pace()) {
-                      releaseImageReservation(repos, reservationId);
-                    } else if (isBridgeActive(repos, msg.from)) {
-                      releaseImageReservation(repos, reservationId);
-                    } else {
-                      await sendImageUrl(msg.from, image.url, image.caption);
-                      recordOutboundMedia(repos, {
-                        phone: msg.from,
-                        url: image.url,
-                        mediaId: image.id,
-                        caption: image.caption,
-                        carriedReply: false,
-                        flow: 'ai_image',
-                        turnInboundMessageId: msg.id,
-                      });
-                    }
-                  } catch (err) {
-                    if (!(err instanceof WhatsAppSendError) || !err.deliveryUncertain) releaseImageReservation(repos, reservationId);
-                    logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: 'ai_image' });
-                  }
-                }
-              }
-
-            }
-          }
-
-          // Outside the reply branch on purpose: an alert must fire even when the
-          // engine produces no reply (limit_loop, silent handoffs) or the send failed.
-          if (result.shouldAlertOwner) {
-            const conversation = repos.conversation.getByPhone(msg.from);
-            try {
-              const alertReason = result.ownerAlertType === 'media_marker_unhonoured'
-                ? `Pidió ${isPlanBrochureRequest(msg.text) ? 'brochure' : 'fotos'} — no se pudo enviar`
-                : result.ownerAlertType === 'quote_mismatch_blocked'
-                  ? 'Cotización bloqueada: la cifra del bot no coincide con el calculador. Revisa y cotiza a mano.'
-                  : undefined;
-              const delivered = await sendAlert({
-                customerPhone: msg.from,
-                score: result.leadScore,
-                intent: result.ownerAlertType ?? 'lead',
-                availabilityRequest: result.availabilityRequest,
-                message: msg.text,
-                name: String(conversation?.collected_name ?? 'unknown'),
-                date: String(conversation?.collected_date ?? 'unknown'),
-                people: String(conversation?.collected_people ?? 'unknown'),
-                transport: String(conversation?.collected_transport_need ?? 'unknown'),
-                reason: alertReason,
-              }, repos);
-              // sendAlert() returning false means every configured channel (assigned
-              // line, fallback owner chat, or ALERT_CHANNEL) failed to deliver — the
-              // owner never learns about this lead. That must not fail silently: log
-              // it as a system error (critical pages the owner via a separate ops
-              // channel, deduped hourly) with routing context but no secrets.
-              if (!delivered) {
-                logSystemError(
-                  'alert_send',
-                  'critical',
-                  new Error('Owner alert produced no delivered channel'),
-                  { phone: msg.from, alertType: result.ownerAlertType, alertChannel: env.ALERT_CHANNEL },
-                );
-              }
-            } catch (err) {
-              logSystemError('alert_send', 'error', err, { phone: msg.from, alertType: result.ownerAlertType });
-            }
-          }
-        } catch (err) {
-          req.log.error({ err, phone: msg.from }, 'Failed to process webhook message');
-        }
-      });
-      const queuedTask = task.catch(() => {});
-      processingPhones.set(msg.from, queuedTask);
-      void queuedTask.finally(() => {
-        if (processingPhones.get(msg.from) === queuedTask) processingPhones.delete(msg.from);
-        if (pendingByPhone.get(msg.from) === queuePosition) pendingByPhone.delete(msg.from);
-      });
-    }
+    enqueueInboundMessages(repos, messages);
   });
 }

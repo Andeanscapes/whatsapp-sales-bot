@@ -189,18 +189,51 @@ export async function reportCriticalSystemError(type: string, message: string): 
  * would ever reveal it. Deduped hourly per reason so a recurring unknown type
  * cannot flood the owner chat.
  */
-export async function reportWebhookSkip(reason: string, messageType: string | undefined): Promise<void> {
+export async function reportWebhookSkip(reason: string, messageType: string | undefined, fields?: string): Promise<void> {
   const safeReason = reason.slice(0, 80);
   const safeType = messageType?.slice(0, 40);
+  // `fields` holds field names and zod codes only (never values), so it is safe
+  // to show and is what tells the operator WHY the item was rejected.
+  const safeFields = fields?.slice(0, 200);
   await reportOnce(
     `webhook_skip:${safeReason}:${safeType ?? 'none'}`,
     [
       '⚠️ Webhook con elementos descartados',
       `Motivo: ${safeReason}`,
       safeType ? `Tipo de mensaje: ${safeType}` : null,
-      'Un mensaje de cliente pudo perderse. Revisa webhook_parse en system_errors.',
+      safeFields ? `Campos: ${safeFields}` : null,
+      'Un mensaje de cliente pudo perderse. Quedo en cuarentena: /errors webhook_parse para el detalle, /replayskipped para reprocesar tras el arreglo.',
     ].filter((line): line is string => line !== null).join('\n'),
   );
+}
+
+/**
+ * A customer turn failed or overran outside the reply path's own fallback. The
+ * message is already marked processed, so only an operator can recover it.
+ */
+export async function reportTurnFailure(customerKey: string, kind: 'error' | 'timeout'): Promise<void> {
+  await reportOnce(
+    `turn_failure:${kind}:${customerKey}`,
+    [
+      kind === 'timeout' ? '⏱️ Turno del bot excedio el tiempo limite' : '❌ Turno del bot fallo',
+      `Cliente: ${customerKey}`,
+      'El cliente pudo quedar sin respuesta.',
+      `Detalle: /errors ${kind === 'timeout' ? 'webhook_turn_timeout' : 'webhook_turn'}`,
+      `Reintentar: /retryflow ${customerKey}`,
+    ].join('\n'),
+  );
+}
+
+/** Customers whose last message is ours to answer and still is, past the grace period. */
+export async function reportUnansweredInbound(customerKeys: string[]): Promise<void> {
+  if (customerKeys.length === 0) return;
+  const shown = customerKeys.slice(0, 10);
+  await sendOwnerOperationalMessage([
+    `🕳️ ${customerKeys.length} cliente(s) sin respuesta del bot`,
+    ...shown.map(key => `• ${key} — /retryflow ${key}`),
+    customerKeys.length > shown.length ? `… y ${customerKeys.length - shown.length} mas` : null,
+    'Revisa /errors antes de reintentar.',
+  ].filter((line): line is string => line !== null).join('\n'));
 }
 
 async function reportDynamicDataFailure(): Promise<void> {
@@ -368,7 +401,12 @@ function formatStatusLine(label: string, status: ServiceStatus, detail?: string)
   return `${statusIcon(status)} ${label}: ${text}`;
 }
 
-export async function sendStartupStatus(params: { whatsapp: WhatsAppApiHealth; dynamicDataAvailable: boolean }): Promise<void> {
+export async function sendStartupStatus(params: {
+  whatsapp: WhatsAppApiHealth;
+  dynamicDataAvailable: boolean;
+  /** Restart context (last critical error, crash loop). Shape only, no PII. */
+  restartNotes?: string[];
+}): Promise<void> {
   const whatsappOk = params.whatsapp.phoneLookupOk
     && params.whatsapp.wabaLookupOk
     && params.whatsapp.configuredPhoneFound;
@@ -398,6 +436,7 @@ export async function sendStartupStatus(params: { whatsapp: WhatsAppApiHealth; d
     formatStatusLine('Datos dinamicos', dynamic),
     formatStatusLine('Telegram API', telegram),
     formatStatusLine('Webhook publico (tunnel)', webhook),
+    ...(params.restartNotes && params.restartNotes.length > 0 ? ['', ...params.restartNotes] : []),
   ].join('\n'));
 
   // Seed incidents after a degraded boot so the first runtime signal does not double-alert.
@@ -449,7 +488,11 @@ export function startOperationalHealthMonitor(): ReturnType<typeof setInterval> 
   }
   logger.info({ everyMs: OPS_MONITOR_MS }, '[OPS] periodic health monitor started');
   return setInterval(() => {
-    void runPeriodicOperationalChecks();
+    // A rejection escaping a timer callback is an unhandledRejection, which
+    // exits the process: a failed probe must never restart the bot.
+    void runPeriodicOperationalChecks().catch(err => {
+      logger.warn({ err }, '[OPS] periodic health check failed');
+    });
   }, OPS_MONITOR_MS);
 }
 

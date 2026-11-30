@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { reportWhatsAppApiFailure, reportWhatsAppApiSuccess } from './whatsapp-operational-health.js';
+import { isBusinessScopedUserId } from './business-scoped-user-id.js';
 import { z } from 'zod';
 
 const WHATSAPP_FETCH_TIMEOUT_MS = 10_000;
@@ -79,6 +80,11 @@ async function readCappedBuffer(res: Response, maxBytes: number): Promise<Buffer
   return buffer;
 }
 
+/** Meta addresses a BSUID through `recipient`; a phone number through `to`. */
+function recipientField(to: string): { to: string } | { recipient: string } {
+  return isBusinessScopedUserId(to) ? { recipient: to } : { to };
+}
+
 export interface TemplateSendResult {
   whatsappMessageId: string;
 }
@@ -130,7 +136,7 @@ export async function sendTemplate(
       },
       body: JSON.stringify({
         messaging_product: 'whatsapp',
-        to,
+        ...recipientField(to),
         type: 'template',
         template: {
           name: templateName,
@@ -190,7 +196,7 @@ export async function sendText(to: string, text: string): Promise<TextSendResult
       },
       body: JSON.stringify({
         messaging_product: 'whatsapp',
-        to,
+        ...recipientField(to),
         type: 'text',
         text: { body: text, preview_url: true },
       }),
@@ -311,7 +317,7 @@ export async function sendImageUrl(to: string, imageUrl: string, caption: string
     },
     body: JSON.stringify({
       messaging_product: 'whatsapp',
-      to,
+      ...recipientField(to),
       type: 'image',
       image: { link: imageUrl, caption },
     }),
@@ -436,7 +442,7 @@ async function sendMediaById(to: string, kind: MediaKind, mediaId: string, capti
       'Authorization': `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to, type: kind, [kind]: media }),
+    body: JSON.stringify({ messaging_product: 'whatsapp', ...recipientField(to), type: kind, [kind]: media }),
   });
   if (!response.ok) {
     const errBody = await response.text().catch(() => '');

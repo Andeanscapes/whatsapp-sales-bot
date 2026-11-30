@@ -206,6 +206,15 @@ Envelope, `entry`, `change` and each message are parsed **independently**. Meta 
 
 Anything that yields no message is returned in `skipped` and written to `system_errors` as `webhook_parse` (shape only — the context key is `itemType`, because `maskSensitiveContext` redacts any key containing `message`). Non-reaction skips also page the owner through `reportWebhookSkip`, deduped hourly. `/status` shows POSTs, messages, skips and reactions since the last restart.
 
+A message's sender is `from` or, for WhatsApp username adopters, `from_user_id` (BSUID); `contacts[].wa_id` fills the phone when Meta shares it. `resolveCustomerKey` maps both to one conversation key via `customer_identity_aliases`, and `whatsapp-client.ts` sends to a BSUID through `recipient`. Discarded message items are also stored raw in `webhook_quarantine` (7 days) and can be replayed with `/replayskipped [confirm]`.
+
+### Failure visibility and recovery
+
+- `/errors [tipo] [horas]`: recent `system_errors` in Telegram. `/status` adds a 24h summary and the quarantine count.
+- A failure escaping a turn → `webhook_turn` + owner page with `/retryflow`. A turn over `TURN_DEADLINE_MS` (180s) → `webhook_turn_timeout`, the customer's queue moves on.
+- `reliability-monitor.ts`: every 5 min pages customers whose last inbound text in bot mode has no reply after 10 min (24h lookback); prunes the quarantine. Never sends to customers.
+- Startup notice: last critical error before the boot (24h) and crash-loop detection.
+
 ### Inbound type matrix
 
 | WhatsApp type | Stored | Reaches the bot | Notes |

@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { commandCustomerKey } from './phone.js';
 import { bridgeMessages } from '../services/bridge-messages.js';
 import { canAccessConversation } from '../services/access-control.js';
 import {
@@ -47,7 +48,7 @@ function candidacyBlockers(conv: ConversationRow): string[] {
 }
 
 export async function followupStatusHandler(ctx: CommandContext): Promise<string> {
-  const phone = ctx.args[0]?.replace(/\D/g, '');
+  const phone = commandCustomerKey(ctx.args[0]);
   if (!phone) return 'Uso: /followupstatus <telefono>';
 
   const conv = ctx.repos.conversation.getByPhone(phone);

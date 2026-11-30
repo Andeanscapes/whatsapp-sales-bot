@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import type { MetaAudienceLead } from '../db/repositories/types.js';
+import { isBusinessScopedUserId } from './business-scoped-user-id.js';
 
 const HEADER = 'phone,fn,ln,country';
 
@@ -30,6 +31,8 @@ function cleanName(value: string | null): string[] {
 }
 
 export function toMetaAudienceRow(lead: MetaAudienceLead): MetaAudienceRow | null {
+  // A BSUID is not a phone; its digits must never reach a customer-list audience.
+  if (isBusinessScopedUserId(lead.customerPhone)) return null;
   const phone = lead.customerPhone.replace(/\D/g, '');
   if (phone.length < 8 || phone.length > 15) return null;
   const name = cleanName(lead.collectedName);

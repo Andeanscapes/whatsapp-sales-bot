@@ -1,5 +1,6 @@
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import { logSystemError } from './error-logger.js';
 import type {
   Repositories,
   FollowupCandidateRow,
@@ -1022,6 +1023,17 @@ export async function runAllFollowupCycles(repos: Repositories): Promise<void> {
   await runRecurringCycle(repos);
 }
 
+/**
+ * A rejection escaping a timer is an unhandledRejection, which exits the
+ * process and kills every in-flight customer turn. A failed tick is recorded
+ * and the next tick retries.
+ */
+function runFollowupTick(repos: Repositories): Promise<void> {
+  return runAllFollowupCycles(repos).catch(err => {
+    logSystemError('followup_tick', 'error', err);
+  });
+}
+
 export function startFollowupScheduler(repos: Repositories): ReturnType<typeof setInterval> | undefined {
   const anyStageEnabled = env.ALLOW_FOLLOWUP_TEMPLATE
     || env.FOLLOWUP_CONSENT_ASK_ENABLED
@@ -1042,9 +1054,9 @@ export function startFollowupScheduler(repos: Repositories): ReturnType<typeof s
     },
     '[FOLLOWUP] scheduler started',
   );
-  void runAllFollowupCycles(repos);
+  void runFollowupTick(repos);
 
   return setInterval(() => {
-    void runAllFollowupCycles(repos);
+    void runFollowupTick(repos);
   }, env.FOLLOWUP_POLL_MS);
 }

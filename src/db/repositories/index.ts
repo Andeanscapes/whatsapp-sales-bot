@@ -13,6 +13,8 @@ import {
   SqliteBridgeSessionRepo,
   SqliteStatsRepo,
   SqliteSystemErrorRepo,
+  SqliteIdentityAliasRepo,
+  SqliteWebhookQuarantineRepo,
   SqliteCustomerDataRepo,
   SqliteTranscriptRepo,
   SqlitePaymentReservationRepo,
@@ -49,6 +51,8 @@ export function createRepositories(db: Database.Database): Repositories {
     bridgeSession: new SqliteBridgeSessionRepo(db),
     stats: new SqliteStatsRepo(db),
     systemErrors: new SqliteSystemErrorRepo(db),
+    identityAlias: new SqliteIdentityAliasRepo(db),
+    webhookQuarantine: new SqliteWebhookQuarantineRepo(db),
     customerData: new SqliteCustomerDataRepo(db),
     transcripts: new SqliteTranscriptRepo(db),
     runInTransaction(operation: () => void): void {
@@ -78,6 +82,21 @@ export function createRepositories(db: Database.Database): Repositories {
          WHERE bot_config.value < excluded.value`
       ).run(jobKey, periodKey);
       return info.changes > 0;
+    },
+    recordBoot(atIso: string, keep: number): string[] {
+      const row = db.prepare("SELECT value FROM bot_config WHERE key = 'boot_history'").get() as { value: string } | undefined;
+      let history: string[] = [];
+      try {
+        const parsed: unknown = row ? JSON.parse(row.value) : [];
+        if (Array.isArray(parsed)) history = parsed.filter((v): v is string => typeof v === 'string');
+      } catch {
+        history = [];
+      }
+      history = [...history, atIso].slice(-keep);
+      db.prepare(
+        "INSERT INTO bot_config (key, value, updated_at) VALUES ('boot_history', ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')"
+      ).run(JSON.stringify(history));
+      return history;
     },
     ping(): boolean {
       try {

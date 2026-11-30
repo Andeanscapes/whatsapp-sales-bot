@@ -289,3 +289,33 @@ CREATE TABLE IF NOT EXISTS outbound_media (
 );
 CREATE INDEX IF NOT EXISTS idx_outbound_media_phone_sent
   ON outbound_media(customer_phone, sent_at);
+
+-- WhatsApp username adopters arrive with a business-scoped user ID (BSUID,
+-- `CO.1349…`) and no phone. When Meta later sends both identifiers for the same
+-- person, the pair is recorded here so the conversation key stays stable and
+-- the phone can still feed customer-list audiences. PII: erased by deleteCustomer.
+CREATE TABLE IF NOT EXISTS customer_identity_aliases (
+  bsuid TEXT PRIMARY KEY,
+  phone TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_customer_identity_aliases_phone
+  ON customer_identity_aliases(phone);
+
+-- Raw webhook message items the parser could not turn into a message. Kept for
+-- a short retention so a fix can be deployed and the lost customers replayed
+-- (/replayskipped). `system_errors` keeps only the shape; the raw item, which
+-- carries the sender and body, lives here and nowhere else. PII: erased by
+-- deleteCustomer (matched on `sender`) and pruned after 7 days.
+CREATE TABLE IF NOT EXISTS webhook_quarantine (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sender TEXT,
+  reason TEXT NOT NULL,
+  fields TEXT,
+  raw_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  replayed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_webhook_quarantine_created
+  ON webhook_quarantine(created_at);
