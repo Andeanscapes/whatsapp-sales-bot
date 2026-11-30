@@ -1,6 +1,6 @@
 {
   "id": "closing-restates-meeting-point",
-  "source": "Close: meeting point and time before the 25% deposit. | 2026-11-12: Coscuez on sale, so the bot asks the destination after the group (SITIO PENDIENTE) and the customer answers Chivor; later criteria moved one turn down.",
+  "source": "Close: meeting point and time before the 25% deposit. | 2026-11-12: Coscuez on sale, so the bot asks the destination after the group (SITIO PENDIENTE) and the customer answers Chivor; later criteria moved one turn down. | 2026-11-29: 28 de noviembre -> 27 de marzo 2027; 28 de noviembre ya paso y el CI live lee el fixture con el reloj real.",
   "tags": [
     "price",
     "live"
@@ -99,8 +99,8 @@
       }
     },
     {
-      "user": "El core, para el 28 de noviembre",
-      "mockReply": "El 28 de noviembre está entre las fechas planeadas; el equipo confirma el cupo. Nos vemos ese sábado a las 9:00 am en el pueblo de Chivor. Para apartarlo es un anticipo del 25%: $237.500. ¿A nombre de quién lo reservamos?",
+      "user": "El core, para el 27 de marzo",
+      "mockReply": "El 27 de marzo está entre las fechas planeadas; el equipo confirma el cupo. Nos vemos ese sábado a las 9:00 am en el pueblo de Chivor. Para apartarlo es un anticipo del 25%: $237.500. ¿A nombre de quién lo reservamos?",
       "expect": {
         "shouldSendReply": true
       }

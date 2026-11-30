@@ -1,6 +1,6 @@
 {
   "id": "closing-restates-meeting-point",
-  "source": "Close: meeting point and time before the 25% deposit. | 2026-11-12: Coscuez on sale, so the bot asks the destination after the group (SITIO PENDIENTE) and the customer answers Chivor; later criteria moved one turn down.",
+  "source": "Close: meeting point and time before the 25% deposit. | 2026-11-12: Coscuez on sale, so the bot asks the destination after the group (SITIO PENDIENTE) and the customer answers Chivor; later criteria moved one turn down. | 2026-11-29: November 28 -> March 27, 2027 (past on the real clock).",
   "tags": [
     "price",
     "live"
@@ -99,8 +99,8 @@
       }
     },
     {
-      "user": "The core, for November 28",
-      "mockReply": "November 28 is one of the planned dates; the team confirms the spot. We meet that Saturday at 9:00 am in the town of Chivor. To reserve it, the deposit is 25%: $237,500. Whose name shall I put the booking under?",
+      "user": "The core, for March 27",
+      "mockReply": "March 27 is one of the planned dates; the team confirms the spot. We meet that Saturday at 9:00 am in the town of Chivor. To reserve it, the deposit is 25%: $237,500. Whose name shall I put the booking under?",
       "expect": {
         "shouldSendReply": true
       }

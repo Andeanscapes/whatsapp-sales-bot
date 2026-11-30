@@ -1,6 +1,6 @@
 {
   "id": "basic-chosen-long-day-deposit",
-  "source": "Day plan chosen: total and long day first; the 30% deposit (not the 25% of the overnight plans) only once a date is picked. | 2026-11-12: Coscuez on sale, so the bot asks the destination after the group (SITIO PENDIENTE) and the customer answers Chivor; later criteria moved one turn down. | 2.5.1: the price turn opens with the value line and start point, so its cap is the release price cap (420), not 320.",
+  "source": "Day plan chosen: total and long day first; the 30% deposit (not the 25% of the overnight plans) only once a date is picked. | 2026-11-12: Coscuez on sale, so the bot asks the destination after the group (SITIO PENDIENTE) and the customer answers Chivor; later criteria moved one turn down. | 2.5.1: the price turn opens with the value line and start point, so its cap is the release price cap (420), not 320. | 2026-11-29: 28 de noviembre -> 27 de marzo 2027; 28 de noviembre ya paso y el CI live lee el fixture con el reloj real.",
   "tags": [
     "price",
     "live"
@@ -107,8 +107,8 @@
       }
     },
     {
-      "user": "El 28 de noviembre",
-      "mockReply": "El 28 de noviembre está entre las fechas planeadas; el equipo confirma el cupo. Para apartarlo es un anticipo del 30%: $222.000. ¿A nombre de quién lo reservamos?",
+      "user": "El 27 de marzo",
+      "mockReply": "El 27 de marzo está entre las fechas planeadas; el equipo confirma el cupo. Para apartarlo es un anticipo del 30%: $222.000. ¿A nombre de quién lo reservamos?",
       "expect": {
         "shouldSendReply": true
       }

@@ -1,6 +1,6 @@
 {
   "id": "vacation-motive-discovery-baredate",
-  "source": "live: vacation motive + Nov dates, then a bare-day acceptance that must close (T3b). Turn 1 now DELIVERS the quote instead of seeding `priceGiven` on an empty history: with no price anywhere in the visible thread the model correctly quoted on the bare day rather than moving to anticipo, which read as a prompt failure for three live runs (LESSONS.md 2026-08-13). Do not re-seed priceGiven at conversation level — the price must be earned by turn 1 for turn 3 to be a real close. Turn 3 also asserts NO total at all: a live run answered the bare day with another plan's total (3d2n_rural against a locked 2d1n_mining) and still scored 89, because no turn-3 criterion covered a re-quote or a plan switch. The pattern is deliberately generic - an amount denylist would hardcode a feed-derived price (LESSONS.md 2026-08-24 (a)). | 2026-10-28: day 14 -> 28 Nov; 14 Nov is no longer published live.",
+  "source": "live: vacation motive + Nov dates, then a bare-day acceptance that must close (T3b). Turn 1 now DELIVERS the quote instead of seeding `priceGiven` on an empty history: with no price anywhere in the visible thread the model correctly quoted on the bare day rather than moving to anticipo, which read as a prompt failure for three live runs (LESSONS.md 2026-08-13). Do not re-seed priceGiven at conversation level — the price must be earned by turn 1 for turn 3 to be a real close. Turn 3 also asserts NO total at all: a live run answered the bare day with another plan's total (3d2n_rural against a locked 2d1n_mining) and still scored 89, because no turn-3 criterion covered a re-quote or a plan switch. The pattern is deliberately generic - an amount denylist would hardcode a feed-derived price (LESSONS.md 2026-08-24 (a)). | 2026-10-28: day 14 -> 28 Nov; 14 Nov is no longer published live. | 2026-11-29: 28 Nov -> 27 Mar 2027; 28 Nov is past and the live CI run reads the fixture on the real clock.",
   "tags": ["closing", "live"],
   "lang": "es",
   "liveRuns": 2,
@@ -14,7 +14,7 @@
   "criteria": [
     { "id": "quote-delivered", "rule": "reply_must_match", "patterns": ["1[.,]200[.,]000"], "turn": 1, "weight": 3, "critical": true },
     { "id": "motive-reflected", "rule": "reply_must_match", "patterns": ["vacaciones|descanso|desconectar|sin af[aá]n"], "turn": 2, "weight": 2, "critical": false },
-    { "id": "only-registry-november-day", "rule": "reply_must_match", "patterns": ["\\b28\\b"], "turn": 2, "weight": 3, "critical": true },
+    { "id": "only-registry-november-day", "rule": "reply_must_match", "patterns": ["\\b27\\b"], "turn": 2, "weight": 3, "critical": true },
     { "id": "no-invented-november-day", "rule": "no_unpublished_date", "turn": 2, "weight": 3, "critical": true },
     { "id": "no-price-repeat-on-dates", "rule": "reply_must_not_match", "patterns": ["\\$\\s*[\\d.,]+|[\\d.,]+\\s*COP"], "turn": 2, "weight": 2, "critical": true },
     { "id": "one-question-dates", "rule": "max_question_marks", "max": 1, "turn": 2, "weight": 1 },
@@ -34,17 +34,17 @@
       "seedQualification": { "people": 2, "plan": "core_2d1n_chivor" }
     },
     {
-      "user": "Es para vacaciones, ¿qué fechas tienen en noviembre?",
-      "mockReply": "Vacaciones entonces: el plan les deja tiempo real para desconectar, sin afán. En noviembre tenemos el 28. ¿Les sirve esa fecha?",
+      "user": "Es para vacaciones, ¿qué fechas tienen en marzo?",
+      "mockReply": "Vacaciones entonces: el plan les deja tiempo real para desconectar, sin afán. En marzo tenemos el 27. ¿Les sirve esa fecha?",
       "expect": { "shouldSendReply": true },
       "seedQualification": { "people": 2, "plan": "core_2d1n_chivor" },
       "seedPriceGiven": true
     },
     {
-      "user": "28",
-      "mockReply": "Listo, el 28 de noviembre. Apartamos con el anticipo del 15% por Nequi o Mercado Pago y el equipo valida el cupo. ¿Validamos?",
+      "user": "27",
+      "mockReply": "Listo, el 27 de marzo. Apartamos con el anticipo del 15% por Nequi o Mercado Pago y el equipo valida el cupo. ¿Validamos?",
       "expect": { "shouldSendReply": true },
-      "seedQualification": { "people": 2, "plan": "core_2d1n_chivor", "date": "28 de noviembre" },
+      "seedQualification": { "people": 2, "plan": "core_2d1n_chivor", "date": "27 de marzo" },
       "seedPriceGiven": true
     }
   ]

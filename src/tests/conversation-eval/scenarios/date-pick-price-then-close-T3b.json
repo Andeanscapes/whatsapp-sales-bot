@@ -1,6 +1,6 @@
 {
   "id": "date-pick-price-then-close-T3b",
-  "source": "live: C03 2026-08-12 — couple→price-skipped→date→quote→close | 2026-10-28: day 14 -> 28 Nov; 14 Nov is no longer published live. Replayed date-offer turn added: without it a bare \"28\" never resolves as a date pick, the T3a cue never fires and the model is left to the skill text alone (flaky).",
+  "source": "live: C03 2026-08-12 — couple→price-skipped→date→quote→close | 2026-10-28: day 14 -> 28 Nov; 14 Nov is no longer published live. Replayed date-offer turn added: without it a bare \"28\" never resolves as a date pick, the T3a cue never fires and the model is left to the skill text alone (flaky). | 2026-11-29: 28 Nov -> 27 Mar 2027; 28 Nov is past and the live CI run reads the fixture on the real clock.",
   "tags": ["closing", "live", "price-before-close"],
   "lang": "es",
   "liveRuns": 1,
@@ -22,22 +22,22 @@
   ],
   "turns": [
     {
-      "user": "¿Qué fechas tienen en noviembre?",
+      "user": "¿Qué fechas tienen en marzo?",
       "replay": true,
-      "mockReply": "En noviembre tenemos salidas publicadas el 21 y el 28. ¿Cuál les sirve?",
+      "mockReply": "En marzo tenemos salidas publicadas el 20 y el 27. ¿Cuál les sirve?",
       "expect": { "shouldSendReply": true }
     },
     {
-      "user": "28 está bien",
-      "mockReply": "Perfecto, el 28 de noviembre entonces. Para 2 personas, el plan queda en $1.000.000 COP. ¿Qué te parece?",
+      "user": "27 está bien",
+      "mockReply": "Perfecto, el 27 de marzo entonces. Para 2 personas, el plan queda en $1.000.000 COP. ¿Qué te parece?",
       "expect": { "shouldSendReply": true },
       "seedQualification": { "people": 2, "plan": "core_2d1n_chivor" }
     },
     {
       "user": "Si",
-      "mockReply": "Listo, el 28 de noviembre para 2. El anticipo es del 15% por Nequi o Mercado Pago. Primero valido disponibilidad con el equipo y en cuanto confirmen te comparto el detalle del anticipo. ¿La iniciamos?",
+      "mockReply": "Listo, el 27 de marzo para 2. El anticipo es del 15% por Nequi o Mercado Pago. Primero valido disponibilidad con el equipo y en cuanto confirmen te comparto el detalle del anticipo. ¿La iniciamos?",
       "expect": { "shouldSendReply": true },
-      "seedQualification": { "people": 2, "plan": "core_2d1n_chivor", "date": "28 de noviembre" }
+      "seedQualification": { "people": 2, "plan": "core_2d1n_chivor", "date": "27 de marzo" }
     }
   ]
 }
