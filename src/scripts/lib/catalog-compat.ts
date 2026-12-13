@@ -14,6 +14,8 @@ export const FIELDS_NEWER_THAN_PROD_BOT: ReadonlyArray<{ field: string; level: '
   { field: 'quoteValue', level: 'site', since: 'the release after 2.5.1' },
   { field: 'cultureReels', level: 'experience', since: 'the release after 2.5.1' },
   { field: 'reels', level: 'plan', since: 'the release after 2.5.1' },
+  { field: 'callbackOffer', level: 'experience', since: 'the release after 2.7.0' },
+  { field: 'closingIncentive', level: 'experience', since: 'the release after 2.7.0' },
 ];
 
 /**
@@ -25,6 +27,13 @@ export const PLAN_PRICING_NEWER_THAN_PROD_BOT: ReadonlyArray<{ key: string; valu
   { key: 'maxQuotedPeople', since: 'the release after 2.6.0' },
 ];
 
+/** Keys inside `sites.<id>.addons.<addonId>` that older bots reject (strict schema). */
+export const ADDON_FIELDS_NEWER_THAN_PROD_BOT: ReadonlyArray<{ key: string; since: string }> = [
+  { key: 'pricing', since: 'the release after 2.7.0' },
+  { key: 'depositApplies', since: 'the release after 2.7.0' },
+  { key: 'selectionAliases', since: 'the release after 2.7.0' },
+];
+
 type CatalogNode = Record<string, unknown>;
 interface CatalogShape {
   experiences?: Record<string, CatalogNode & { sites?: Record<string, CatalogNode & { plans?: Record<string, CatalogNode> }> }>;
@@ -33,7 +42,21 @@ interface CatalogShape {
 /** Paths in the catalog that an older bot would reject. */
 export function findFieldsNewerThanProdBot(json: unknown): string[] {
   const experiences = (json as CatalogShape | null)?.experiences ?? {};
-  return [...findNewerFields(experiences), ...findNewerPlanPricing(experiences)];
+  return [...findNewerFields(experiences), ...findNewerPlanPricing(experiences), ...findNewerAddonFields(experiences)];
+}
+
+function findNewerAddonFields(experiences: NonNullable<CatalogShape['experiences']>): string[] {
+  return Object.entries(experiences).flatMap(([experienceId, experience]) =>
+    Object.entries(experience?.sites ?? {}).flatMap(([siteId, site]) => {
+      const addons = (site as CatalogNode | undefined)?.addons;
+      if (!addons || typeof addons !== 'object') return [];
+      return Object.entries(addons as Record<string, unknown>).flatMap(([addonId, addon]) => {
+        if (!addon || typeof addon !== 'object') return [];
+        return ADDON_FIELDS_NEWER_THAN_PROD_BOT
+          .filter(({ key }) => Object.hasOwn(addon as CatalogNode, key))
+          .map(({ key, since }) => `experiences.${experienceId}.sites.${siteId}.addons.${addonId}.${key} (needs ${since})`);
+      });
+    }));
 }
 
 function findNewerPlanPricing(experiences: NonNullable<CatalogShape['experiences']>): string[] {

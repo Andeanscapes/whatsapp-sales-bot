@@ -29,14 +29,17 @@ jobs:
       OWNER_PERSONAL_WHATSAPP_NUMBER: "573001112233"
       AI_ENABLED: "false"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.18.0
+          node-version: 24.24.0
           cache: npm
-      - run: npm ci
+      # No lifecycle scripts from the dependency tree (2026 npm worms ran from preinstall);
+      # rebuild only the packages that need a native/binary step.
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild better-sqlite3 esbuild
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
@@ -46,6 +49,7 @@ jobs:
       - run: npm run validate:dynamic -- scripts/bot-dynamic.ci.json
       - run: npm run measure:prompt
       - run: npm run scan:secrets
+      - run: npm audit --omit=dev --audit-level=high
 
   conversation-eval:
     runs-on: ubuntu-latest
@@ -68,17 +72,20 @@ jobs:
       MIN_CONVERSATION_SCORE: "90"
       MAX_SCORE_DROP: "5"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.18.0
+          node-version: 24.24.0
           cache: npm
-      - run: npm ci
+      # No lifecycle scripts from the dependency tree (2026 npm worms ran from preinstall);
+      # rebuild only the packages that need a native/binary step.
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild better-sqlite3 esbuild
       - run: npm run eval:conversations
       - run: npm run eval:conversations:compare -- --baseline src/tests/conversation-eval/baselines/master-deterministic.json --current artifacts/conversation-eval.json --min-average $MIN_CONVERSATION_SCORE --max-drop $MAX_SCORE_DROP
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: conversation-eval-report
@@ -87,6 +94,9 @@ jobs:
   conversation-eval-llm:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Holds DEEPSEEK_API_KEY: least privilege even if the top-level default changes.
+    permissions:
+      contents: read
     environment: llm-evaluation
     # Paid DeepSeek eval: one pack per same-repository PR, based on the target branch.
     # develop runs Spanish; master runs English.
@@ -113,19 +123,22 @@ jobs:
       EVAL_ARTIFACT: ${{ github.base_ref == 'master' && 'artifacts/conversation-eval-llm-bot-en.json' || 'artifacts/conversation-eval-llm-bot.json' }}
       EVAL_BASELINE: ${{ github.base_ref == 'master' && 'src/tests/conversation-eval/baselines/master-llm-bot-en.json' || 'src/tests/conversation-eval/baselines/master-llm-bot.json' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.18.0
+          node-version: 24.24.0
           cache: npm
-      - run: npm ci
+      # No lifecycle scripts from the dependency tree (2026 npm worms ran from preinstall);
+      # rebuild only the packages that need a native/binary step.
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild better-sqlite3 esbuild
       - id: live-eval
         run: npm run eval:conversations:llm-bot -- --lang "$EVAL_LANG" --pack pr
       - if: ${{ !cancelled() && (steps.live-eval.outcome == 'success' || steps.live-eval.outcome == 'failure') }}
         run: npm run eval:conversations:compare -- --baseline "$EVAL_BASELINE" --current "$EVAL_ARTIFACT" --min-average "$MIN_CONVERSATION_SCORE" --max-drop "$MAX_SCORE_DROP" --pack pr --require-complete
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: conversation-eval-llm-report-${{ env.EVAL_LANG }}

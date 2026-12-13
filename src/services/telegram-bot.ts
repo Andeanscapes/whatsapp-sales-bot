@@ -14,6 +14,7 @@ import { endHandler } from '../commands/end.command.js';
 import { phasesHandler } from '../commands/phases.command.js';
 import { blockHandler } from '../commands/block.command.js';
 import { bookingHandler } from '../commands/booking.command.js';
+import { bookcandidatesHandler } from '../commands/bookcandidates.command.js';
 import { paymentHandler } from '../commands/payment.command.js';
 import { pauseHandler } from '../commands/pause.command.js';
 import { resumeHandler } from '../commands/resume.command.js';
@@ -842,8 +843,16 @@ export function registerCommands(): void {
   registerCommand({
     name: 'booking',
     description: 'Confirmar reserva (pago recibido) de un lead',
-    usage: '<telefono>',
+    usage: '<telefono> [AAAA-MM-DD]',
     handler: bookingHandler,
+  });
+
+  registerCommand({
+    name: 'bookcandidates',
+    description: 'Leads con senal de pago sin reserva registrada',
+    usage: '[dias]',
+    ownerOnly: true,
+    handler: bookcandidatesHandler,
   });
 
   registerCommand({
@@ -933,7 +942,7 @@ export function registerCommands(): void {
 
   registerCommand({
     name: 'errors',
-    description: 'Errores recientes del bot (system_errors)',
+    description: 'Errores recientes del bot (tabla de errores)',
     usage: '[tipo] [horas]',
     ownerOnly: true,
     handler: errorsHandler,

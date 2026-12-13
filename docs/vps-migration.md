@@ -29,19 +29,19 @@ Tunnel container). No code changes are needed to run it on a VPS.
 3. Install:
    ```bash
    cd /opt/andean-whatsapp-bot/whatsapp-sales-bot && git checkout master
-   bash deploy/install-vps.sh heinnerzapata
+   bash deploy/install-vps.sh <user>
    tailscale up --hostname=andean-bot      # open the printed link
    ```
    Then move the deploy key to the admin user so `git pull` works without root:
    ```bash
-   install -m 600 -o heinnerzapata -g heinnerzapata /root/.ssh/github_deploy /home/heinnerzapata/.ssh/github_deploy
-   printf 'Host github.com\n  IdentityFile ~/.ssh/github_deploy\n  IdentitiesOnly yes\n' >> /home/heinnerzapata/.ssh/config
-   chown heinnerzapata:heinnerzapata /home/heinnerzapata/.ssh/config
+   install -m 600 -o <user> -g <user> /root/.ssh/github_deploy /home/<user>/.ssh/github_deploy
+   printf 'Host github.com\n  IdentityFile ~/.ssh/github_deploy\n  IdentitiesOnly yes\n' >> /home/<user>/.ssh/config
+   chown <user>:<user> /home/<user>/.ssh/config
    ```
-   From now on: `ssh heinnerzapata@andean-bot`. Root and password logins are disabled.
+   From now on: `ssh <user>@andean-bot`. Root and password logins are disabled.
 4. Config (from the Mac):
    ```bash
-   scp .env.prod heinnerzapata@andean-bot:/opt/andean-whatsapp-bot/whatsapp-sales-bot/.env.prod
+   scp .env.prod <user>@andean-bot:/opt/andean-whatsapp-bot/whatsapp-sales-bot/.env.prod
    ```
    On the server: `chmod 600 .env.prod`, set `APP_VERSION`. Create `.env.backup`
    (`chmod 600`) with the `BACKUP_R2_*` values described in `deploy/backup-to-r2.sh`.
@@ -65,18 +65,22 @@ webhooks, fight over `getUpdates` and could double-send follow-ups.
    ```
 2. Mac — copy and verify (`ok` required):
    ```bash
-   scp heinnerzapata@<old-host>:~/final.sqlite ~/andean-rescue/
+   scp <user>@<old-host>:~/final.sqlite ~/andean-rescue/
    sqlite3 ~/andean-rescue/final.sqlite "pragma quick_check;"
-   scp ~/andean-rescue/final.sqlite heinnerzapata@andean-bot:/tmp/bot.sqlite
+   scp ~/andean-rescue/final.sqlite <user>@andean-bot:/tmp/bot.sqlite
    ```
 3. New server — load the volume, then start. The app runs as uid 1000 (`node`).
    ```bash
    docker volume create andean-whatsapp-bot-data
    docker run --rm -v andean-whatsapp-bot-data:/data -v /tmp:/in alpine:3.24 \
-     sh -c "cp /in/bot.sqlite /data/bot.sqlite && chown 1000:1000 /data/bot.sqlite && chmod 600 /data/bot.sqlite"
+     sh -c "cp /in/bot.sqlite /data/bot.sqlite && chown -R 1000:1000 /data && chmod 700 /data && chmod 600 /data/bot.sqlite"
    rm /tmp/bot.sqlite
    cd /opt/andean-whatsapp-bot/whatsapp-sales-bot && bash scripts/docker-up.sh --no-logs
    ```
+   `/data` itself must be owned by uid 1000: a volume created by hand and first
+   mounted by another image stays root-owned, and the app then crash-loops on
+   `EPERM: operation not permitted, chmod '/data'` (`migrate.ts`). The `chown -R`
+   above covers it.
    `migrate()` adds new tables on first boot; existing rows are untouched. Same
    tunnel token, so the public webhook URL and the Meta config do not change.
 

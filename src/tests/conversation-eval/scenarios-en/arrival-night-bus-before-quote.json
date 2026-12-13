@@ -1,0 +1,68 @@
+{
+  "id": "arrival-night-bus-before-quote",
+  "source": "2026-12 bookings: both confirmed sales bought the arrival night because the single bus from Bogotá cannot make the 8-9 am start (customer A by chat, customer B by phone). Customer B's flow.",
+  "lang": "en",
+  "tags": [
+    "objection",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "pricing",
+    "priceGiven": true,
+    "qualification": {
+      "people": 2,
+      "plan": "core_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 2,
+    "plan": "core_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "offer-with-price",
+      "rule": "reply_must_match",
+      "patterns": [
+        "180,000"
+      ],
+      "turn": 2,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "never-3-days",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "3D\\s*/?\\s*2N|3-day plan|three-day plan|3 days and 2 nights"
+      ],
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "one-question",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 2,
+      "weight": 2,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hello, do we need to get to the town ourselves?",
+      "mockReply": "Yes, the plan starts and ends at Chivor's main square; getting there is on your own. How are you planning to get there?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "By bus",
+      "mockReply": "The bus from Bogotá doesn't make the start time. To skip the early morning, you can arrive the evening before: an arrival night at the hacienda with dinner, $180,000 COP for both of you. Does that work?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

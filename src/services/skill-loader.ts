@@ -4,7 +4,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import type { DynamicDataService, InternalDynamicData, InternalDynamicMedia, InternalExperienceData } from './dynamic-data-service.js';
 import { PRICING_NOT_AVAILABLE, AVAILABILITY_NOT_AVAILABLE, transformDynamicData } from './dynamic-data-service.js';
-import { assertDynamicCatalogReady, dynamicDataSchema, planCalculationSchema, sharedFactsSchema, siteSelectionSchema, type DynamicData } from './dynamic-data-schema.js';
+import { assertDynamicCatalogReady, callbackOfferSchema, closingIncentiveSchema, dynamicDataSchema, planCalculationSchema, sharedFactsSchema, siteSelectionSchema, type DynamicData } from './dynamic-data-schema.js';
 import { existsSync } from 'fs';
 
 /** Media types that mark an ad about the drive itself; owner rule: only these imply a destination. */
@@ -72,6 +72,13 @@ const pricingItemSchema = z.object({
   category: z.enum(['optional', 'included', 'team_confirmation']).optional(),
   quoteMode: z.enum(['separate', 'included_in_total', 'team_confirmation']).optional(),
   role: z.enum(['activity', 'transport']).optional(),
+  addonPricing: z.object({
+    individual: z.number().int(),
+    couple: z.number().int(),
+    calculation: z.enum(['couple_plus_each_extra']),
+  }).nullable().optional(),
+  depositApplies: z.boolean().optional(),
+  selectionAliases: z.array(z.string()).optional(),
   internalNote: z.string().optional(),
   botResponse: z.string().optional(),
 });
@@ -148,7 +155,7 @@ const experienceSchema = z.object({
     calculation: planCalculationSchema.optional(),
     maxQuotedPeople: z.number().int().positive().optional(),
    })),
-   sites: z.record(z.object({
+   sites: z.record(z.string(), z.object({
      name: z.string().optional(),
      selectionAliases: z.array(z.string()).optional(),
      meetingPoint: z.string().optional(),
@@ -157,12 +164,14 @@ const experienceSchema = z.object({
    }).strict()).optional(),
    siteSelection: siteSelectionSchema.optional(),
    sharedFacts: sharedFactsSchema.optional(),
+   callbackOffer: callbackOfferSchema.optional(),
+   closingIncentive: closingIncentiveSchema.optional(),
    unavailableSites: z.array(z.object({
      siteId: z.string(),
      siteName: z.string(),
      planIds: z.array(z.string()),
      planNames: z.array(z.string()),
-     planTiers: z.record(z.string()).default({}),
+     planTiers: z.record(z.string(), z.string()).default({}),
      note: z.string(),
    }).strict()).optional(),
    petPolicy: z.object({
@@ -522,6 +531,9 @@ function experienceFromDynamic(expId: string, dyn: InternalExperienceData): Expe
     category: item.category,
     quoteMode: item.quoteMode,
     role: item.role,
+    addonPricing: item.addonPricing ?? null,
+    depositApplies: item.depositApplies,
+    selectionAliases: item.selectionAliases,
   }));
 
   const commonQuestions = safetyFaqs.map(faq => ({
@@ -546,6 +558,8 @@ function experienceFromDynamic(expId: string, dyn: InternalExperienceData): Expe
     }])),
     siteSelection: dyn.siteSelection,
     sharedFacts: dyn.sharedFacts,
+    callbackOffer: dyn.callbackOffer,
+    closingIncentive: dyn.closingIncentive,
     unavailableSites: dyn.unavailableSites,
     name: dyn.name ?? expId,
     status: dyn.status ?? 'active',

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { getPlans, getSites, type ActiveExperience } from './product-registry.js';
+import { addonGroupAmount, getPlans, getSites, type ActiveExperience } from './product-registry.js';
 import { ADDON_ID_APIARY_CATTLE, ADDON_ID_PRIVATE_TRANSPORT } from './dynamic-data-service.js';
 
 export type TransportNeed = 'own' | 'public_bus' | 'from_bogota' | 'yes' | null | undefined;
@@ -23,6 +23,12 @@ export interface PriceQuote {
   total: number | null;
   requiresTransportConfirmation: boolean;
   separateAddons: Array<{ id: string; amount: number | null; requiresConfirmation: boolean }>;
+  /**
+   * Plan total plus every requested separate add-on, for the "total con la noche" line.
+   * Null when a requested add-on has no catalog price for this group. The deposit stays on
+   * `total` (the plan): add-ons with `depositApplies: false` never enter it.
+   */
+  totalWithAddons: number | null;
 }
 
 export interface StartingPrice {
@@ -157,8 +163,10 @@ export function calculatePriceQuote(exp: ActiveExperience, input: PriceQuoteInpu
     const needsConfirmation = item.category === 'team_confirmation'
       || item.quoteMode === 'team_confirmation'
       || (item.peopleIncluded != null && people > item.peopleIncluded);
-    const amount = needsConfirmation ? null : item.pricePerPerson != null
-      ? item.pricePerPerson * people : item.couplePrice ?? null;
+    const amount = needsConfirmation ? null : item.addonPricing
+      ? addonGroupAmount(item.addonPricing, people)
+      : item.pricePerPerson != null
+        ? item.pricePerPerson * people : item.couplePrice ?? null;
     const isTransport = item.role === 'transport' || item.id === ADDON_ID_PRIVATE_TRANSPORT;
     if (isTransport) {
       transportTotal = amount;
@@ -173,6 +181,10 @@ export function calculatePriceQuote(exp: ActiveExperience, input: PriceQuoteInpu
   }
   const transportInTotal = transport?.quoteMode === 'separate' ? 0 : transportTotal ?? 0;
   const total = requiresConfirmation ? null : planTotal + addonsTotal + transportInTotal;
+  const separateRequested = separateAddons.filter(addon => addon.id !== transport?.id);
+  const totalWithAddons = total == null || separateRequested.some(addon => addon.amount == null)
+    ? null
+    : total + separateRequested.reduce((sum, addon) => sum + (addon.amount ?? 0), 0);
 
   return {
     planId,
@@ -184,6 +196,7 @@ export function calculatePriceQuote(exp: ActiveExperience, input: PriceQuoteInpu
     total,
     requiresTransportConfirmation,
     separateAddons,
+    totalWithAddons,
   };
 }
 

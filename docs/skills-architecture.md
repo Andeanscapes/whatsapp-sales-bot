@@ -273,6 +273,17 @@ catalog holds the Coscuez placeholders, it cannot be mirrored.
   code accepts an older catalog (switching destination then clears the plan instead of
   carrying the tier).
 
+### Add-ons with group pricing ("noche de llegada")
+
+A site add-on may carry `pricing: { individual, couple, calculation: "couple_plus_each_extra" }`
+(1 traveller `individual`, 2 `couple`, each extra `individual`), `depositApplies: false`
+(the deposit stays on the plan) and `selectionAliases`. A plan offers it by listing its
+id in `plans.<id>.addons`; nothing in code names a plan. `arrival_night` is offered once,
+with its price, on arrival friction (bus, madrugar, "3 días / 2 noches") and never in the
+opener; it is added to the quote only after the customer accepts it
+(`accepted_addon_ids_json`), then QUOTE LOCK shows the line and the total with it. These
+keys are in `ADDON_FIELDS_NEWER_THAN_PROD_BOT`: deploy the bot before publishing them.
+
 ## How to add or retune a campaign segment
 
 1. Add/edit `experiences.<id>.sites.<siteId>.entrySegments.<CODE>` in the CDN feed

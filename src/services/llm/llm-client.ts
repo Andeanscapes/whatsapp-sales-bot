@@ -46,13 +46,20 @@ export const llmTurnSchema = z.object({
 
 export type LlmTurn = z.infer<typeof llmTurnSchema>;
 
+/** `cached` is the provider's prompt-cache hit count (part of `prompt`), priced separately. */
+export interface LlmTokens {
+  prompt: number;
+  completion: number;
+  cached?: number;
+}
+
 export interface LlmResult {
   turn: LlmTurn;
-  tokens: { prompt: number; completion: number };
+  tokens: LlmTokens;
 }
 
 export interface LlmAttempt {
-  tokens: { prompt: number; completion: number };
+  tokens: LlmTokens;
   success: boolean;
 }
 

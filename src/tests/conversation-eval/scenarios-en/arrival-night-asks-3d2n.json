@@ -1,0 +1,53 @@
+{
+  "id": "arrival-night-asks-3d2n",
+  "source": "2026-12 bookings: both confirmed sales bought the arrival night because the single bus from Bogotá cannot make the 8-9 am start (customer A by chat, customer B by phone). Customer B asked for '3 días 2 noches'.",
+  "lang": "en",
+  "tags": [
+    "objection",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "pricing",
+    "priceGiven": true,
+    "qualification": {
+      "people": 2,
+      "plan": "prime_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 2,
+    "plan": "prime_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "answers-with-arrival-night",
+      "rule": "reply_must_match",
+      "patterns": [
+        "evening before|arrival night|night before"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "never-3-days",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "3D\\s*/?\\s*2N|3-day plan|three-day plan|3 days and 2 nights"
+      ],
+      "weight": 3,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "What would the 3 days 2 nights plan be like?",
+      "mockReply": "What we do is PRIME plus an arrival night: you arrive the evening before at the hacienda with dinner, $180,000 COP for both of you, and start the next day without the early start. Shall I add it?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

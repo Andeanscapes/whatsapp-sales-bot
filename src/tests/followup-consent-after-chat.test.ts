@@ -42,9 +42,11 @@ function salesTurn(): LlmResult {
 }
 
 vi.mock('../services/llm/deepseek-llm-client.js', () => ({
-  DeepSeekLlmClient: vi.fn().mockImplementation(() => ({
+  DeepSeekLlmClient: vi.fn().mockImplementation(function () {
+    return {
     complete: vi.fn((): Promise<LlmResult | null> => Promise.resolve(salesTurn())),
-  })),
+  };
+  }),
 }));
 
 vi.mock('../services/budget-guard.js', () => ({

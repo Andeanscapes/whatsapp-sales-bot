@@ -65,7 +65,9 @@ export const envSchema = z.object({
   AI_ENABLED: boolSchema.default(true),
   DEEPSEEK_API_KEY: z.string().min(1),
   DEEPSEEK_BASE_URL: deepseekBaseUrlSchema.default('https://api.deepseek.com'),
-  DEEPSEEK_MODEL: z.string().default('deepseek-v4-flash'),
+  // `deepseek-v4-flash` was retired 2026-09-10 and is only temporarily routed to V4.1-Flash.
+  // `deepseek-flash` follows DeepSeek's updates; the served version is logged on change.
+  DEEPSEEK_MODEL: z.string().default('deepseek-flash'),
   DEEPSEEK_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().catch(800),
   // 32768 was a guess and was ~8x too low, which made `measure:prompt` fail the
   // context check on a prompt the model accepts without complaint. Probed against the
@@ -77,8 +79,10 @@ export const envSchema = z.object({
   DEEPSEEK_CONTEXT_WINDOW_TOKENS: z.coerce.number().int().positive().catch(65536),
   DEEPSEEK_HISTORY_MAX_CHARS: z.coerce.number().int().positive().catch(12000),
   DEEPSEEK_TEMPERATURE: z.coerce.number().catch(0.2),
-  DEEPSEEK_INPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(0.15),
-  DEEPSEEK_OUTPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(0.60),
+  // DeepSeek PEAK prices (deepseek-flash, 2026-10): the budget guard must never under-count.
+  DEEPSEEK_INPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(0.30),
+  DEEPSEEK_INPUT_CACHE_HIT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(0.006),
+  DEEPSEEK_OUTPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(1.20),
 
   DAILY_AI_BUDGET_USD: z.coerce.number().positive().catch(2.00),
   MONTHLY_AI_BUDGET_USD: z.coerce.number().positive().catch(30.00),
@@ -230,6 +234,12 @@ export const envSchema = z.object({
   RETURNING_GAP_HOURS: z.coerce.number().int().min(1).catch(71),
   /** Dev-only: seconds instead of hours for the return gap. Rejected in production. */
   RETURNING_DEV_GAP_SECONDS: z.coerce.number().int().nonnegative().catch(0),
+  /**
+   * After a bridge closes (/end, /chat on another lead, /returnbot), each customer
+   * message is still announced to the chat that bridged it for this many hours while
+   * the bot replies. 0 disables. Notice only: never silences the bot.
+   */
+  BRIDGE_NOTICE_WINDOW_HOURS: z.coerce.number().int().nonnegative().catch(48),
 }).superRefine((value, ctx) => {
   // An empty or inverted window silently stops every template; refuse it in any env.
   if (value.FOLLOWUP_TEMPLATE_SEND_START_HOUR_BOGOTA >= value.FOLLOWUP_TEMPLATE_SEND_END_HOUR_BOGOTA) {

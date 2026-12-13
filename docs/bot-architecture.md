@@ -524,6 +524,27 @@ farewell, a soft close and a job enquiry are excluded. A
 conversation themselves (a later ask can then produce `c2`, `c3`…); operator
 revocations never reopen.
 
+**In-chat ask** (2026-12). A postponement after a delivered quote ("lo reviso con mi
+pareja y te confirmo", `isPostQuoteDeferral`) is a consent moment while the lead is
+still in the chat. Under `FOLLOWUP_CONSENT_ASK_ENABLED`, once per consent session
+(subscription missing, or `unasked` with `deferred_reask_used = 0`), mode `bot`, not
+soft-closed, the engine adds the `PERMISO-EN-CHAT` RUNTIME cue. The model writes the
+ask (§PERMISO-EN-CHAT); `validateConsentAsk` and the marker contract are the same as
+the proactive ask. An invalid draft is sent without the marker and records nothing.
+After a successful send the webhook stores the reply with its Meta id and calls
+`markAsked(phone, id)`, so the next inbound is classified as usual. It is part of an
+inbound reply, not a fourth outbound path. If it is ignored, the scheduler's
+`releaseSilentInChatAsks` returns it to `unasked` once (spending
+`deferred_reask_used`) after the normal 23h silence, so exactly one proactive ask
+follows; that ask then stays `pending` on silence. An in-chat ask has no
+`consent_ask` event row, which is how the release and `/followupstatus` tell it apart.
+
+**After a "sí"** (§PERMISO-CONCEDIDO, owner decision 2026-12): one line of thanks, one
+open doubt question (how to get there, safety), and, only when the catalog carries
+`callbackOffer.teamHours`, the offer that the team can call. A call request
+(`isCallRequest`, never a bare "sí") raises a `call_requested` owner alert on any turn,
+consent answers included; the score stays frozen and no number is asked.
+
 Consent is **durable until explicitly ended** (changed 2026-09-03). An `active`
 subscription survives ordinary conversation turns and ends only on an explicit
 decline, a customer opt-out, or an operator `/followuprevoke`. `declined` is never
@@ -946,6 +967,22 @@ sequenceDiagram
   WA->>Customer: human reply
   Bridge->>DB: store outbound
 ```
+
+Line assignment is sticky: `assignLine` sets it on the first alert (a hash of the
+phone across `LEAD_ROUTING_JSON` lines) and no command clears it. `/stopbot`,
+`/returnbot` and the post-handoff soft close end the handoff only. `/booking` restores
+a missing line on demand, lets the owner chat book any lead, and takes an optional
+payment day; `/bookcandidates` lists unbooked leads with a payment signal.
+
+After a bridge closes, `bridgeSession.close()` records `last_bridge_chat` and
+`last_bridge_closed_at` on the lead (every close path goes through it). For
+`BRIDGE_NOTICE_WINDOW_HOURS` (default 48) each customer message is announced to that chat
+while the bot replies (`notifyAssignedLineIfDormant`: the assigned bridge line first, then
+that chat). A `human_only` lead's message always reaches someone (owner as last resort).
+The daily alert dedupe restarts at `last_bridge_closed_at`. A short "sí" to the bot's own
+availability offer ("¿Les reviso cupo…?") enters `human_pending` with an alert even
+without name or transport, and a photo after payment data (or captioned as a payment)
+raises `payment_receipt`. All of these notify only: none writes to the customer.
 
 Guards on bridge sends:
 

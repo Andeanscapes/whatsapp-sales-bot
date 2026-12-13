@@ -1,0 +1,62 @@
+{
+  "id": "arrival-night-solo-and-group",
+  "source": "2026-12 bookings: both confirmed sales bought the arrival night because the single bus from Bogotá cannot make the 8-9 am start (customer A by chat, customer B by phone). Owner prices: 1 person 110.000.",
+  "lang": "es",
+  "tags": [
+    "objection",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "pricing",
+    "priceGiven": true,
+    "qualification": {
+      "people": 1,
+      "plan": "core_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 1,
+    "plan": "core_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "solo-price",
+      "rule": "reply_must_match",
+      "patterns": [
+        "110\\.000"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "no-couple-price",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "180\\.000"
+      ],
+      "turn": 1,
+      "weight": 2
+    },
+    {
+      "id": "never-3-days",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "3D\\s*/?\\s*2N|plan de 3 d[ií]as|3 d[ií]as y 2 noches"
+      ],
+      "weight": 3,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "Voy en bus desde Bogotá y me toca madrugar mucho",
+      "mockReply": "Para no madrugar, puedes llegar la tarde anterior: noche de llegada en la Hacienda con cena por $110.000 COP. ¿Te la sumo?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

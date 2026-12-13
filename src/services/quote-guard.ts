@@ -1,4 +1,4 @@
-import { getPlans, getSites, type ActiveExperience } from './product-registry.js';
+import { addonGroupAmount, getPlans, getSites, type ActiveExperience } from './product-registry.js';
 import { calculatePerPersonEquivalent, calculatePriceQuote } from './pricing-calculator.js';
 import { extractCopAmounts } from './qualification-engine.js';
 import { normalizeText } from './language-service.js';
@@ -21,6 +21,8 @@ export interface QuoteGuardContext {
   depositPercentFor: (planId: string) => number | null;
   /** COP figures the customer wrote this turn (a budget, an amount they saw elsewhere). */
   customerAmounts?: number[];
+  /** Add-ons the customer accepted: "total con la noche" becomes a valid figure. */
+  addonIds?: string[];
 }
 
 export interface QuoteMismatch {
@@ -73,8 +75,21 @@ function namedIn(sentence: string, words: string[]): boolean {
 }
 
 /** Every figure the calculator can produce for one plan and one group size. */
-function figuresFor(exp: ActiveExperience, planId: string, people: number, depositPercent: number | null): number[] {
+function figuresFor(exp: ActiveExperience, planId: string, people: number, depositPercent: number | null, addonIds: string[] = []): number[] {
   const figures: number[] = [];
+  // A group-priced add-on's price for this group is always quotable (the offer names it);
+  // the plan + add-on total only once the customer accepted it.
+  for (const item of exp.pricing.items) {
+    if (item.kind === 'addon' && item.planId === planId && item.addonPricing) figures.push(addonGroupAmount(item.addonPricing, people));
+  }
+  const offered = addonIds.filter(id => exp.pricing.items.some(item => item.kind === 'addon' && item.id === id && item.planId === planId));
+  if (offered.length > 0) {
+    // With and without private transport, like the plan totals below.
+    for (const transportNeed of ['own', 'from_bogota'] as const) {
+      const withAddons = calculatePriceQuote(exp, { planId, people, transportNeed, addonIds: offered })?.totalWithAddons;
+      if (withAddons != null) figures.push(withAddons);
+    }
+  }
   for (const transportNeed of ['own', 'from_bogota'] as const) {
     const quote = calculatePriceQuote(exp, { planId, people, transportNeed });
     if (!quote) continue;
@@ -159,7 +174,31 @@ function gapAmounts(sentence: string): Set<number> {
   return gaps;
 }
 
+// "La niña de 4 años no paga" (live 2026-12-13): every traveller pays a full spot
+// (catalog agePolicy). A sentence giving a traveller a free spot is a 0-COP figure the
+// calculator cannot produce. Two shapes, both narrow on purpose (a false hit blocks a
+// correct reply): a person who does not pay, or a child who goes free / at no cost.
+// "Incluye póliza sin costo para cada persona" and "el parqueadero es gratis" pass.
+const NOT_PAYING = /\b(?:no paga|no pagan|no pagaria|no pagarian|no se (?:le|les) cobra|no le cobramos|no les cobramos|no cuenta como cupo|no cuentan como cupo|doesn'?t pay|don'?t pay|does not pay|do not pay|not charged|isn'?t counted as a spot)\b/;
+const CHILD = String.raw`(?:nin[oa]s?|hij[oa]s?|bebes?|menor(?:es)?|chiquit[oa]s?|child|children|kids?|baby|babies|son|daughter|toddler|infant)`;
+const FREE = String.raw`(?:gratis|gratuit[oa]s?|sin costo|free|free of charge|at no cost)`;
+// The child is the one going free ("los niños van gratis", "your son travels free",
+// "gratis para los niños"), not something given to them ("comidas adaptadas sin costo").
+const FREE_FOR_CHILD = new RegExp(
+  String.raw`\b${CHILD}\b(?:\s+\S+){0,4}?\s+(?:van|va|viajan|viaja|entran|entra|son|es|go|goes|travel|travels|are|is|ride|rides)\s+(?:\S+\s+){0,1}?${FREE}\b`
+  + String.raw`|\b${FREE}\s+(?:para\s+|for\s+)(?:(?:los|las|el|la|tu|su|the|your)\s+)?${CHILD}\b`,
+);
+
+function freeSpotClaims(reply: string): QuoteMismatch[] {
+  return sentencesOf(reply)
+    .map(sentence => normalizeText(sentence))
+    .filter(sentence => NOT_PAYING.test(sentence) || FREE_FOR_CHILD.test(sentence))
+    .map(() => ({ amount: 0, planId: null, people: null }));
+}
+
 export function findQuoteMismatches(reply: string, exp: ActiveExperience, ctx: QuoteGuardContext): QuoteMismatch[] {
+  const freeClaims = freeSpotClaims(reply);
+  if (freeClaims.length > 0) return freeClaims;
   if (extractCopAmounts(reply).length === 0) return [];
   const plans = getPlans(exp).filter(plan => ctx.planIds.includes(plan.id));
   if (plans.length === 0) return [];
@@ -172,7 +211,7 @@ export function findQuoteMismatches(reply: string, exp: ActiveExperience, ctx: Q
     const key = `${planId}:${people}`;
     let set = cache.get(key);
     if (!set) {
-      set = new Set(figuresFor(exp, planId, people, ctx.depositPercentFor(planId)));
+      set = new Set(figuresFor(exp, planId, people, ctx.depositPercentFor(planId), ctx.addonIds));
       cache.set(key, set);
     }
     return set;

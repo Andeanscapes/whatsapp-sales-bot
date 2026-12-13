@@ -37,7 +37,8 @@ describe.each([
   it.each(ENTRIES)('$code asks the group and nothing else', entry => {
     const runtime = openerRuntime(skills, entry, twoSites);
     expect(runtime).toContain('APERTURA DE ANUNCIO: primer mensaje');
-    expect(runtime).toContain('solo, en pareja o para un grupo');
+    // Neutral group question (owner 2026-12): "¿para ti solo…?" assumed a man ~47 times in 3 days.
+    expect(runtime).toContain('si viajaría por su cuenta, en pareja o en grupo (forma neutra');
     expect(runtime).toContain('UNA SOLA PREGUNTA');
     expect(runtime).toContain('Sin precios, sin $, sin "desde", sin "valor exacto", sin "te cuento el precio", sin menú de planes');
     expect(runtime).toContain('claridad del plan');

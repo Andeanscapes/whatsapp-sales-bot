@@ -1,6 +1,7 @@
 import type { Skills, AndeanScapesSkill } from './skill-loader.js';
 import { PRICING_NOT_AVAILABLE, AVAILABILITY_NOT_AVAILABLE, mediaSiteKey } from './dynamic-data-service.js';
 import type { InternalPlanImage, InternalGalleryImage, InternalPaymentData, InternalEntrySegment, InternalVideoLink } from './dynamic-data-service.js';
+import { getBogotaCalendarDate } from './colombia-calendar.js';
 
 type Experience = AndeanScapesSkill['experiences'][number];
 
@@ -71,8 +72,71 @@ export function getSiteSelection(exp: ActiveExperience): ActiveExperience['siteS
   return exp.siteSelection;
 }
 
+/** Catalog price of a group-priced add-on: 1 → individual, 2 → couple, each extra → individual. */
+export function addonGroupAmount(
+  pricing: { individual: number; couple: number; calculation: 'couple_plus_each_extra' },
+  people: number,
+): number {
+  if (people <= 1) return pricing.individual;
+  return pricing.couple + (people - 2) * pricing.individual;
+}
+
+export interface PlanAddonOffer {
+  id: string;
+  label: string;
+  aliases: string[];
+  depositApplies: boolean;
+  /** Catalog price for this group, or null when the catalog has none for it. */
+  amountFor: (people: number) => number | null;
+}
+
+/** An add-on the plan offers (catalog `plans.<id>.addons`), with its group price. */
+export function getPlanAddon(exp: ActiveExperience, planId: string | null | undefined, addonId: string): PlanAddonOffer | null {
+  if (!planId) return null;
+  const item = exp.pricing.items.find(candidate => candidate.kind === 'addon' && candidate.id === addonId && candidate.planId === planId);
+  if (!item) return null;
+  return {
+    id: item.id,
+    label: item.label,
+    aliases: item.selectionAliases ?? [],
+    depositApplies: item.depositApplies !== false,
+    amountFor: (people: number) => {
+      if (!Number.isInteger(people) || people < 1) return null;
+      if (item.addonPricing) return addonGroupAmount(item.addonPricing, people);
+      if (item.pricePerPerson != null) return item.pricePerPerson * people;
+      if (item.couplePrice != null && (item.peopleIncluded == null || people <= item.peopleIncluded)) return item.couplePrice;
+      return null;
+    },
+  };
+}
+
+/** Aliases of an add-on anywhere in the catalog: detects a request for it on a plan that lacks it. */
+export function getAddonAliases(exp: ActiveExperience, addonId: string): string[] {
+  return [...new Set(exp.pricing.items
+    .filter(item => item.kind === 'addon' && item.id === addonId)
+    .flatMap(item => item.selectionAliases ?? []))];
+}
+
+/** Catalog age policy: minimum age and the owner's wording (who may go, who pays). */
+export function getAgePolicy(exp: ActiveExperience): ActiveExperience['agePolicy'] {
+  return exp.agePolicy;
+}
+
 export function getSharedFacts(exp: ActiveExperience): ActiveExperience['sharedFacts'] {
   return exp.sharedFacts;
+}
+
+export function getCallbackOffer(exp: ActiveExperience): ActiveExperience['callbackOffer'] {
+  return exp.callbackOffer;
+}
+
+/** The closing incentive while still valid on the Bogotá calendar day of `now`; null after expiry. */
+export function getActiveClosingIncentive(exp: ActiveExperience, now: Date = new Date()): string | null {
+  const incentive = exp.closingIncentive;
+  if (!incentive) return null;
+  const today = getBogotaCalendarDate(now);
+  const todayKey = `${today.year}-${String(today.month).padStart(2, '0')}-${String(today.day).padStart(2, '0')}`;
+  return todayKey <= incentive.validUntil ? incentive.text : null;
 }
 
 /** Emerald-culture video links valid at every active site. */

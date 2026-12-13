@@ -20,6 +20,7 @@ import {
   getSites,
   getSiteSelection,
   getSharedFacts,
+  getAgePolicy,
   getEntrySegment,
   isAvailabilityAvailable,
   isPricingAvailable,
@@ -27,6 +28,8 @@ import {
   getDynamicPlanImages,
   scopeGalleryToPlan,
   type ActiveExperience,
+  getCallbackOffer,
+  getActiveClosingIncentive,
 } from './product-registry.js';
 import { getEntrySalesComposition, renderReferentStrategies } from './sales-composition.js';
 import { findPlanBrochureImage, PLAN_BROCHURE_THEME } from './media-service.js';
@@ -526,6 +529,9 @@ function renderSiteBlocks(
         const scope = planTags.length > 0 ? `plans: ${planTags.join(', ')}` : 'site-wide';
         const first = group[0];
         const priceParts: string[] = [];
+        if (first.addonPricing) {
+          priceParts.push(`1 persona ${formatMoney(first.addonPricing.individual, currency)}`, `2 personas ${formatMoney(first.addonPricing.couple, currency)}`, `cada persona adicional ${formatMoney(first.addonPricing.individual, currency)}`);
+        }
         if (first.pricePerPerson != null) priceParts.push(`${formatMoney(first.pricePerPerson, currency)} pp`);
         if (first.couplePrice != null) {
           const maxNote = first.peopleIncluded != null ? ` (max ${first.peopleIncluded})` : '';
@@ -535,6 +541,7 @@ function renderSiteBlocks(
         blocks.push(`    ${addonId} [${scope}] (${first.label}): ${priceLine}`);
         if (first.category) blocks.push(`      category: ${first.category}`);
         if (first.quoteMode) blocks.push(`      quoteMode: ${first.quoteMode}`);
+        if (first.depositApplies === false) blocks.push('      deposit: no aplica (el anticipo es solo sobre el plan)');
       }
     }
     if (includePricing) {
@@ -730,6 +737,22 @@ export interface AssembleSystemPromptInput {
    * Without this the model can read a bare "si" as a booking confirmation.
    */
   consentAcceptedThisTurn?: boolean;
+  /**
+   * The customer postponed the decision after a quote and may be asked, once per
+   * consent session, for permission to write later (§PERMISO-EN-CHAT).
+   */
+  inChatConsentAsk?: boolean;
+  /** Arrival-night add-on this turn: offer it (with its catalog price) or say it does not apply. */
+  arrivalNight?: {
+    mode: 'offer' | 'not_available';
+    label: string;
+    people: number | null;
+    amount: number | null;
+    couple: number | null;
+    extraNightAsked: boolean;
+  } | null;
+  /** Catalog add-ons the customer accepted: QUOTE LOCK shows them as a separate line. */
+  acceptedAddonIds?: string[];
   /** New inbound reopened permission eligibility after a customer opt-out. */
   followupReopenedThisTurn?: boolean;
   /** True when a plan was just selected (wasn't stored before this turn). */
@@ -909,7 +932,7 @@ function arrivesOnOwn(transport: unknown): boolean {
 }
 
 export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
-   const { skills, lang, collectedFields, salesPhase, customerContext, selectedExperienceId, entryMarker, priorContext, retargetingWithHistory, entryOpeningTurn, returning, leadPain, priceGiven, latestCustomerMessage, otherQuestionThisTurn, dateSelectedThisTurn, planSelectedThisTurn, closeCtaAcceptedThisTurn, reservationRequestedThisTurn, proactiveMode, consentAskRetryInstruction, reaskAfterOptOut, consentAcceptedThisTurn, followupReopenedThisTurn, usedEmojis, galleryShown, galleryRequestThemes, galleryImagesRemaining, galleryRetryInstruction, advanceQuestionRetryInstruction, quoteRetryInstruction, quoteScenario, brochurePlanId, otherSitePhotoRequest, photoSiteCorrection, priceObjectionThisTurn, transportObjectionThisTurn, pauseSummaryAlreadySent, adOpeningTurn, pendingPriceQuestion, requestedPlanIds, greetingPhotoTurn, quoteRequestedThisTurn, videoRequested, videoLinks, replyLanguage, languageSwitchedThisTurn, returningPriceQuestion } = input;
+   const { skills, lang, collectedFields, salesPhase, customerContext, selectedExperienceId, entryMarker, priorContext, retargetingWithHistory, entryOpeningTurn, returning, leadPain, priceGiven, latestCustomerMessage, otherQuestionThisTurn, dateSelectedThisTurn, planSelectedThisTurn, closeCtaAcceptedThisTurn, reservationRequestedThisTurn, proactiveMode, consentAskRetryInstruction, reaskAfterOptOut, consentAcceptedThisTurn, inChatConsentAsk, arrivalNight, acceptedAddonIds, followupReopenedThisTurn, usedEmojis, galleryShown, galleryRequestThemes, galleryImagesRemaining, galleryRetryInstruction, advanceQuestionRetryInstruction, quoteRetryInstruction, quoteScenario, brochurePlanId, otherSitePhotoRequest, photoSiteCorrection, priceObjectionThisTurn, transportObjectionThisTurn, pauseSummaryAlreadySent, adOpeningTurn, pendingPriceQuestion, requestedPlanIds, greetingPhotoTurn, quoteRequestedThisTurn, videoRequested, videoLinks, replyLanguage, languageSwitchedThisTurn, returningPriceQuestion } = input;
 
   const personality = substituteTokens(readPrompt('seller-personality.skill.md'));
   // entry-strategy must precede cold-info-handler: the first-turn handler reads the
@@ -1029,7 +1052,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       // with a night there) so the lead does not read it as a day trip or a pickup from Bogotá.
       // It never promises the price: the price comes once the lead answers the group question.
       + `(3) obligatoria, una frase de claridad del plan: es un ${facts.tripLength}; solo si no preguntó por transporte, ${facts.arrival}; `
-      + '(4) una única pregunta: si la experiencia sería para él/ella solo, en pareja o para un grupo, con el motivo "para recomendarte el plan" '
+      + '(4) una única pregunta: si viajaría por su cuenta, en pareja o en grupo (forma neutra: nunca "solo" ni "sola", no sabes su género), con el motivo "para recomendarte el plan" '
       + '(si el cliente o el ENTRY_SEGMENT hablan de niños: cuántos van y qué edades tienen los niños). '
       + 'Aunque diga que ya consultó antes, sin historial no preguntes qué lo frenó: eso va en el turno siguiente. '
       + 'Sin precios, sin $, sin "desde", sin "valor exacto", sin "te cuento el precio", sin menú de planes (no enumeres los planes ni sus nombres) y sin fechas, aunque el cliente los pida. '
@@ -1119,7 +1142,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     } else if (siteQuestionDeferred) {
       // Named apart from SITIO PENDIENTE on purpose: the skills tell the model to ask the
       // destination whenever that token appears.
-      runtime.push(`DESTINO SIN ELEGIR: aún no sabes el grupo. No preguntes por destino o región en este turno: la única pregunta es si viaja solo, en pareja o en grupo. No nombres planes ni precios. En la frase de valor usa solo lo que SITE_SELECTION dice que comparten los destinos (${facts.highlights}): no nombres ${joinList([...siteShortNames, ...facts.siteOnlyTerms], 'ni')}, ${entryMarker || adOpeningTurn ? `porque el video pudo ser de cualquiera de ${sites.length === 2 ? 'los dos' : 'ellos'}` : 'porque aún no eligió destino'}. Si el cliente pregunta por un destino, responde breve y vuelve a la pregunta de grupo.`);
+      runtime.push(`DESTINO SIN ELEGIR: aún no sabes el grupo. No preguntes por destino o región en este turno: la única pregunta es si viaja por su cuenta, en pareja o en grupo (forma neutra, sin "solo"/"sola"). No nombres planes ni precios. En la frase de valor usa solo lo que SITE_SELECTION dice que comparten los destinos (${facts.highlights}): no nombres ${joinList([...siteShortNames, ...facts.siteOnlyTerms], 'ni')}, ${entryMarker || adOpeningTurn ? `porque el video pudo ser de cualquiera de ${sites.length === 2 ? 'los dos' : 'ellos'}` : 'porque aún no eligió destino'}. Si el cliente pregunta por un destino, responde breve y vuelve a la pregunta de grupo.`);
     } else {
       const siteList = sites.map(site => `${site.id} (${site.name ?? site.id})`)
         .join(' | ');
@@ -1238,6 +1261,10 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
   const depositCue = planDepositPercent != null
     ? ` ANTICIPO DE ESTE PLAN: ${planDepositPercent}%; si nombras el anticipo, usa solo ese porcentaje.`
     : '';
+  const closingIncentive = getActiveClosingIncentive(activeExperience);
+  const incentiveCue = closingIncentive
+    ? ` INCENTIVO DE CIERRE (solo en este cierre, una frase, una sola vez en la conversación y solo si la fecha elegida cumple la condición): ${closingIncentive}`
+    : '';
   const missingOperationalField = collectedFields?.nombre == null
     ? 'nombre'
     : collectedFields?.transporte == null
@@ -1245,15 +1272,15 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       : 'ninguno';
   if (t3bCloseTurn && reservationRequestedThisTurn) {
     runtime.push(
-      `ESTADO DE TURNO: T3b RESERVA PEDIDA. Hay fecha concreta, el precio ya fue entregado y el cliente ya pidió reservar en este inbound. Aplica whatsapp-sales.skill.md §T3b (variante reserva pedida): sin preguntar si quiere iniciar la reserva. DATO OPERATIVO FALTANTE: ${missingOperationalField}.${depositCue}`,
+      `ESTADO DE TURNO: T3b RESERVA PEDIDA. Hay fecha concreta, el precio ya fue entregado y el cliente ya pidió reservar en este inbound. Aplica whatsapp-sales.skill.md §T3b (variante reserva pedida): sin preguntar si quiere iniciar la reserva. DATO OPERATIVO FALTANTE: ${missingOperationalField}.${depositCue}${incentiveCue}`,
     );
   } else if (t3bCloseTurn) {
     runtime.push(
-      `ESTADO DE TURNO: T3b. Hay fecha concreta y el precio ya fue entregado. Aplica whatsapp-sales.skill.md §T3b.${depositCue}`,
+      `ESTADO DE TURNO: T3b. Hay fecha concreta y el precio ya fue entregado. Aplica whatsapp-sales.skill.md §T3b.${depositCue}${incentiveCue}`,
     );
   }
   if (closeCtaAcceptedThisTurn) {
-    runtime.push(`ESTADO DE TURNO: POST-CTA. El cliente aceptó iniciar la validación y la alerta al equipo ya está en curso. Aplica whatsapp-sales.skill.md §POST-CTA. DATO OPERATIVO FALTANTE: ${missingOperationalField}.${depositCue}`);
+    runtime.push(`ESTADO DE TURNO: POST-CTA. El cliente aceptó iniciar la validación y la alerta al equipo ya está en curso. Aplica whatsapp-sales.skill.md §POST-CTA. DATO OPERATIVO FALTANTE: ${missingOperationalField}.${depositCue}${incentiveCue}`);
   }
   const asksHowToReserve = typeof latestCustomerMessage === 'string'
     && /\b(?:c[oó]mo\s+reservo|como\s+reservo|c[oó]mo\s+pago|como\s+pago|c[oó]mo\s+se\s+reserva|quiero\s+reservar|how\s+(?:do\s+i\s+)?(?:book|reserve|pay)|what(?:'s|\s+is)\s+next\s+to\s+book)\b/i.test(latestCustomerMessage);
@@ -1315,9 +1342,9 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
         // this turn exists to avoid. It is now its own obligatory sentence with the catalog
         // facts, mirroring the Spanish `valueCue` (live EN 2026-11-24, 87: the reply opened
         // "Chivor it is." and put the inclusions after the amounts).
-        compactEnglishQuote = `PRECIO PEDIDO SIN PLAN: the customer already asked for a price and supplied their group and destination. Give all these totals now, even if the latest message only names the destination. Do not ask another discovery question. Maximum ${priceNoPlanLimit - 30} characters. First, obligatory: one sentence with no figures that says what the plan includes, in the customer's words (${quoteValueFor(activeExperience, selectedSiteId, plansToQuote, facts)}), and then the logistics.${start} Never open with a greeting, an acknowledgment or a restatement of their choice ("Perfect", "Chivor it is"); the amounts come only after that sentence. Next: exact totals for ${groupLabel}: ${totals}.${recommendation} Use at most four words per plan to distinguish it. No other plans, amounts or deposits. End with one short question that helps them choose by what they want: if they already said what matters to them, recommend in half a sentence the quoted plan that fits it and ask whether to go ahead with it; otherwise ask which of the differences you just gave matters more to them. Keep that question to at most 12 words, without repeating inclusions or amounts, and keep the whole reply within the character limit. Never end with a generic "which one shall we go with?".`;
+        compactEnglishQuote = `PRECIO PEDIDO SIN PLAN: the customer already asked for a price and supplied their group and destination. Give all these totals now, even if the latest message only names the destination. Do not ask another discovery question. Maximum ${priceNoPlanLimit - 30} characters. First, obligatory: one sentence with no figures that says what the plan includes, in the customer's words (${quoteValueFor(activeExperience, selectedSiteId, plansToQuote, facts)}), and then the logistics.${start} Never open with a greeting, an acknowledgment or a restatement of their choice ("Perfect", "Chivor it is"); the amounts come only after that sentence. Next: exact totals for ${groupLabel}: ${totals}.${recommendation} Use at most four words per plan to distinguish it. No other plans, amounts or deposits. End with one short question that helps them choose by what they want: if they already said what matters to them (number of mines, horseback ride, staying overnight, budget), recommend in half a sentence the quoted plan that fits it and ask whether to check availability for the next published date in DATOS (one date, never a list), never what matters more; otherwise ask which of the differences you just gave matters more to them. Keep that question to at most 12 words, without repeating inclusions or amounts, and keep the whole reply within the character limit. Never end with a generic "which one shall we go with?".`;
       } else {
-        runtime.push(`PRECIO PEDIDO SIN PLAN: el cliente pidió el precio y ya sabes el grupo. Un solo párrafo, máximo ${priceNoPlanLimit} caracteres. ${startPointCue(guidance.meetingPoint, arrivesOnOwn(collectedFields?.transporte))}${valueCue}${dayCue}Totales para ${groupLabel}, sin transporte: ${totals}. Tras cada total, a lo sumo cuatro palabras con su diferencia; no repitas lo que ya dijo la frase de valor. Copia esas cifras; no sumes ni inventes otras; no menciones anticipo ni porcentajes de pago todavía. ${recommendedCue}En este turno no hagas la diagnosisQuestion del ENTRY_SEGMENT ni un menú sin precios: el cliente pidió el precio. Una sola pregunta, que lo ayude a elegir por lo que busca: si ya dijo qué le importa, recomienda en media frase el plan cotizado que encaja con eso y pregunta si seguimos con ese; si no, pregunta qué le importa más entre las diferencias que acabas de dar. Esa pregunta va en máximo 8 palabras, sin repetir las diferencias, inclusiones ni cifras, y todo el párrafo sigue dentro del máximo de caracteres. Nunca cierres con un "¿con cuál seguimos?" genérico.`);
+        runtime.push(`PRECIO PEDIDO SIN PLAN: el cliente pidió el precio y ya sabes el grupo. Un solo párrafo, máximo ${priceNoPlanLimit} caracteres. ${startPointCue(guidance.meetingPoint, arrivesOnOwn(collectedFields?.transporte))}${valueCue}${dayCue}Totales para ${groupLabel}, sin transporte: ${totals}. Tras cada total, a lo sumo cuatro palabras con su diferencia; no repitas lo que ya dijo la frase de valor. Copia esas cifras; no sumes ni inventes otras; no menciones anticipo ni porcentajes de pago todavía. ${recommendedCue}En este turno no hagas la diagnosisQuestion del ENTRY_SEGMENT ni un menú sin precios: el cliente pidió el precio. Una sola pregunta, que lo ayude a elegir por lo que busca: si ya dijo qué le importa (cuántas minas, cabalgata, pasar la noche, presupuesto), recomienda en media frase el plan cotizado que encaja con eso y pregunta si les reviso cupo para la próxima fecha publicada en DATOS (una sola, nunca una lista), nunca qué le importa más; si no, pregunta qué le importa más entre las diferencias que acabas de dar. Esa pregunta va en máximo 8 palabras, sin repetir las diferencias, inclusiones ni cifras, y todo el párrafo sigue dentro del máximo de caracteres. Nunca cierres con un "¿con cuál seguimos?" genérico.`);
       }
     } else {
       // With the destination still open, SITIO PENDIENTE owns this turn's question. "Ask the plan"
@@ -1387,6 +1414,14 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     && !closeCtaAcceptedThisTurn && !consentAcceptedThisTurn && !proactiveMode && !otherSitePhotoRequest
   ) {
     runtime.push('GRUPO DESCONOCIDO: el cliente eligió plan pero no dijo cuántas personas viajan. No escribas totales ni asumas un tamaño de grupo; la pregunta de avance de este turno es cuántas personas viajan.');
+  } else if (
+    // A bare "Precio" later in the chat, with no plan and no group: 2.7.0 answered with a
+    // couple total as if the group were known (export 2026-12).
+    !collectedPlanId && quoteRequestedThisTurn && typeof knownPeople !== 'number' && !sitePending
+    && !entryOpeningTurn && !adOpeningTurn && !pendingPriceQuestion
+    && !closeCtaAcceptedThisTurn && !consentAcceptedThisTurn && !proactiveMode && !otherSitePhotoRequest
+  ) {
+    runtime.push('PRECIO SIN GRUPO: el cliente pidió precio pero no dijo cuántas personas viajan. No escribas un total de pareja ni de ningún tamaño de grupo como si lo supieras; la pregunta de avance de este turno es cuántas personas viajan.');
   }
   // Gated on `!priceGiven`: QUOTE LOCK must never coexist with the
   // `PRECIO YA ENTREGADO` cue, which forbids repeating the total. Their
@@ -1555,8 +1590,45 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     const exactMarker = `[[FOTOS:${galleryRequestThemes.join(',')}]]`;
     runtime.push(`CORRECCION FOTOS: el pedido explicito de fotos quedo sin marcador. Reescribe este mismo turno sin agregar copy del sistema y termina literalmente con ${exactMarker} en su propia linea. Conserva exactamente esos ids; no escribas "tema" ni sustituyas el marcador.`);
   }
+  // A child under the catalog minimum age still travels on a full spot: 2.7.0 quoted a
+  // couple with a 4-year-old for 2 and wrote "la niña no paga" (2026-12-13).
+  const agePolicy = getAgePolicy(activeExperience);
+  const childAges = Array.isArray(collectedFields?.edadesNinos)
+    ? collectedFields.edadesNinos.filter((age): age is number => typeof age === 'number')
+    : [];
+  const youngestChild = childAges.length > 0 ? Math.min(...childAges) : null;
+  if (agePolicy && youngestChild != null && youngestChild < agePolicy.minimumAge && !proactiveMode) {
+    runtime.push(`MENOR DE LA EDAD RECOMENDADA: viaja un niño de ${youngestChild} años. Política del CATALOGO: ${agePolicy.notes} Inclúyelo en el número de personas y en el total que cotizas; nunca digas que no paga ni lo dejes fuera del total. Obligatorio en este mensaje: una frase que diga que el equipo confirma si el niño puede ir antes de reservar.`);
+  }
+  const money = (amount: number): string => formatMoney(amount, activeExperience.pricing.currency, lang === 'en' ? 'en' : 'es');
+  if (arrivalNight?.mode === 'offer' && !proactiveMode) {
+    const price = arrivalNight.amount != null && arrivalNight.people != null
+      ? `${money(arrivalNight.amount)} ${activeExperience.pricing.currency} ${lang === 'en' ? `for ${arrivalNight.people} ${arrivalNight.people === 1 ? 'person' : 'people'}` : `para ${arrivalNight.people} ${arrivalNight.people === 1 ? 'persona' : 'personas'}`}`
+      : arrivalNight.couple != null ? `${money(arrivalNight.couple)} ${activeExperience.pricing.currency} ${lang === 'en' ? 'for 2 people' : 'para 2 personas'} (los otros tamaños están en ADDONS)` : 'según ADDONS';
+    runtime.push(`NOCHE DE LLEGADA DISPONIBLE: ${arrivalNight.label}. Precio: ${price}. Obligatorio en este mensaje: ofrécela en una o dos frases como la forma de no madrugar y hacer el tour completo al día siguiente, con ese precio escrito (transparente, como una buena oferta), sin presión y sin sumarla al total del plan. Responde primero lo que preguntó en una frase corta y luego la oferta; la pregunta final puede ser si se la sumas. Es el plan elegido + la noche de llegada: nunca la llames "3D/2N", "plan de 3 días" ni "2 días". Si preguntan la hora, se coordina después de reservar y el punto de llegada es el mismo del plan.${arrivalNight.extraNightAsked ? ' El cliente pidió más noches: no le respondas solo que el plan dura menos; la respuesta es el plan + la noche de llegada, con su precio.' : ''}`);
+  } else if (arrivalNight?.mode === 'not_available' && !proactiveMode) {
+    runtime.push('NOCHE DE LLEGADA NO APLICA: la noche de llegada solo existe en los planes que la listan en ADDONS del CATALOGO, y el plan de este cliente no la tiene. Si la pidió, dilo en una frase sin precio y sin inventar otro plan o estadía.');
+  }
+  const acceptedArrival = (acceptedAddonIds ?? []).length > 0 && lockedPlanId && typeof knownPeople === 'number'
+    ? calculatePriceQuote(activeExperience, {
+      planId: lockedPlanId,
+      people: knownPeople,
+      transportNeed: typeof collectedFields?.transporte === 'string' ? collectedFields.transporte as TransportNeed : undefined,
+      addonIds: acceptedAddonIds,
+    })
+    : null;
+  if (acceptedArrival && !proactiveMode) {
+    const lines = acceptedArrival.separateAddons
+      .filter(addon => (acceptedAddonIds ?? []).includes(addon.id))
+      .map(addon => {
+        const label = activeExperience.pricing.items.find(item => item.kind === 'addon' && item.id === addon.id)?.label ?? addon.id;
+        return addon.amount != null ? `${label} para ${knownPeople}: ${money(addon.amount)} ${acceptedArrival.currency}` : `${label}: el equipo confirma el valor`;
+      });
+    const withAddons = acceptedArrival.totalWithAddons != null ? ` Total con lo aceptado: ${money(acceptedArrival.totalWithAddons)} ${acceptedArrival.currency}.` : '';
+    runtime.push(`ADICIONALES ACEPTADOS: ${lines.join(' | ')}.${withAddons} Si cotizas, muestra el total del plan, cada adicional en su propia línea y ese total; el anticipo se calcula solo sobre el plan. Copia estas cifras; no sumes otras.`);
+  }
   if (quoteRetryInstruction) {
-    runtime.push('CORRECCION PRECIO: tu borrador anterior escribió una cifra que no sale del calculador para ese plan y ese número de personas. Reescribe este mismo turno completo usando solo las cifras de QUOTE LOCK y RUNTIME, con el número de personas que trae cada una. No uses la tarifa individual por persona para un grupo ni cifras de mensajes anteriores. Si no hay cifra en RUNTIME para lo que pidió, di que el equipo la confirma; no la calcules.');
+    runtime.push('CORRECCION PRECIO: tu borrador anterior escribió una cifra que no sale del calculador para ese plan y ese número de personas, o dejó a un viajero sin pagar (todo viajero ocupa un cupo). Reescribe este mismo turno completo usando solo las cifras de QUOTE LOCK y RUNTIME, con el número de personas que trae cada una. No uses la tarifa individual por persona para un grupo ni cifras de mensajes anteriores. Si no hay cifra en RUNTIME para lo que pidió, di que el equipo la confirma; no la calcules.');
   }
   if (advanceQuestionRetryInstruction) {
     runtime.push('CORRECCION PREGUNTA: reescribe este mismo turno completo. El texto visible debe terminar con exactamente una pregunta de avance adecuada a la fase actual. No agregues una pregunta generica si corresponde pedir fecha, plan, grupo o cierre. Si hay marcador [[FOTOS:...]], la pregunta va inmediatamente antes y el marcador conserva la ultima linea.');
@@ -1585,6 +1657,8 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
           ? 'No nombres motivos de no seguir en este turno.'
           : 'Los motivos de no seguir van como afirmacion sin signos de interrogacion, elegidos segun donde quedo la conversacion: no nombres uno que ya resolvio (si ya dio fecha, no digas "la fecha").',
         'Prohibido preguntar por fecha, plan, precio, personas, reserva o pago en este turno.',
+        'No retomes una fecha que ya pasó aunque aparezca en el historial.',
+        'No afirmes que una validación, reserva, cupo o gestión del equipo está en curso: nada de eso está corriendo.',
       ].join(' '),
     );
     if (consentAskRetryInstruction) {
@@ -1592,7 +1666,14 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     }
   }
   if (consentAcceptedThisTurn) {
-    runtime.push('ESTADO DE TURNO: PERMISO-CONCEDIDO. Aplica whatsapp-sales.skill.md §PERMISO-CONCEDIDO. El cliente aceptó recibir mensajes futuros; NO es una confirmación de reserva, fecha ni pago.');
+    const callbackOffer = getCallbackOffer(activeExperience);
+    const callCue = callbackOffer
+      ? ` LLAMADA: ofrece que el equipo le puede llamar a este número, en horario ${callbackOffer.teamHours}; fuera de ese horario di cuándo lo llamarían, nunca una llamada inmediata. No pidas su número.`
+      : ' Sin LLAMADA: no ofrezcas llamadas.';
+    runtime.push(`ESTADO DE TURNO: PERMISO-CONCEDIDO. Aplica whatsapp-sales.skill.md §PERMISO-CONCEDIDO. El cliente aceptó recibir mensajes futuros; NO es una confirmación de reserva, fecha ni pago.${callCue}`);
+  }
+  if (inChatConsentAsk && !proactiveMode) {
+    runtime.push(`ESTADO DE TURNO: PERMISO-EN-CHAT. El cliente pospuso la decisión después de la cotización. Aplica whatsapp-sales.skill.md §PERMISO-EN-CHAT: la única pregunta de este turno es la de permiso para escribirle más adelante por este WhatsApp; reemplaza la pregunta de apoyo de T7 y cualquier "sin pregunta". No afirmes que una validación, reserva, cupo o gestión del equipo está en curso. Termina con ${CONSENT_ASK_MARKER} en su propia línea.`);
   }
   if (followupReopenedThisTurn) {
     runtime.push(
@@ -1613,6 +1694,9 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
         `Si omites esa ultima linea el mensaje se descarta y el cliente NO recibe seguimiento. La ultima linea de tu respuesta debe ser exactamente:\n${CONSENT_ASK_MARKER}`,
       ].join(' '),
     );
+  }
+  if (inChatConsentAsk && !proactiveMode) {
+    runtime.push(`FORMATO DE ESTE TURNO: el mensaje visible termina en UNA sola pregunta, la de permiso. La ultima linea de tu respuesta debe ser exactamente:\n${CONSENT_ASK_MARKER}`);
   }
 
   const parts = [

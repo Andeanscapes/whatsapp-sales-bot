@@ -49,7 +49,16 @@ async function sendWhatsAppAlert(body: string): Promise<void> {
   if (!response.ok) throw new Error(`WhatsApp owner alert failed: ${response.status}`);
 }
 
+/**
+ * One alert per type per UTC day, counted from the last bridge close when that is later:
+ * a lead alerted, bridged and hot again after the bridge pages again. Before this an
+ * alert in the morning silenced the same lead for the rest of the day.
+ */
 function wasOwnerAlertedToday(repos: Repositories, customerPhone: string, alertType: string): boolean {
+  const closedAt = repos.conversation.getByPhone(customerPhone)?.last_bridge_closed_at;
+  const now = new Date();
+  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+  if (closedAt && closedAt > todayUtc) return repos.ownerAlert.wasAlertedSince(customerPhone, alertType, closedAt);
   return repos.ownerAlert.wasAlertedToday(customerPhone, alertType);
 }
 
@@ -85,7 +94,7 @@ function fitAlert(body: string): string {
 }
 
 export async function sendAlert(request: AlertRequest, repos: Repositories): Promise<boolean> {
-  const alertType = request.intent === 'reservation_handoff' || request.intent === 'reservation_intent' || request.intent === 'payment_received' || request.intent === 'unsafe_reservation_blocked' || request.intent === 'policy_violation_blocked' || request.intent === 'media_marker_unhonoured' || request.intent === 'quote_mismatch_blocked' || request.intent === 'payment_superseded' || request.intent === 'system_error' || request.intent === 'dynamic_pricing_unavailable'
+  const alertType = request.intent === 'reservation_handoff' || request.intent === 'reservation_intent' || request.intent === 'payment_received' || request.intent === 'unsafe_reservation_blocked' || request.intent === 'policy_violation_blocked' || request.intent === 'media_marker_unhonoured' || request.intent === 'quote_mismatch_blocked' || request.intent === 'payment_superseded' || request.intent === 'system_error' || request.intent === 'dynamic_pricing_unavailable' || request.intent === 'call_requested' || request.intent === 'child_under_minimum_age' || request.intent === 'payment_receipt'
     ? request.intent
     : request.score >= env.URGENT_LEAD_THRESHOLD ? 'urgent' : 'hot';
   const repeatableReservationAlert = alertType === 'reservation_handoff' || alertType === 'reservation_intent' || alertType === 'payment_received';

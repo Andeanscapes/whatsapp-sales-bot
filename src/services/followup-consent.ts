@@ -498,6 +498,21 @@ const OPT_OUT_OFFER_PATTERN = new RegExp([
 ].join('|'));
 
 /**
+ * A team action claimed as already running ("el 9 de enero quedó en validación con el
+ * equipo") when nothing is. The consent ask never runs in POST-CTA, so the claim is
+ * always invented there. Narrow on purpose: a future-tense fact ("el equipo confirma el
+ * cupo cuando elijas fecha") passes, and a false rejection burns a bounded attempt.
+ */
+const IN_PROGRESS_CLAIM = new RegExp([
+  String.raw`\b(?:quedo|queda|esta|estan|sigue|siguen)\s+en\s+(?:validacion|revision|confirmacion)\b`,
+  String.raw`\b(?:estamos|esta|estan|seguimos|sigue)\s+(?:validando|revisando|confirmando|apartando|reservando)\b`,
+  String.raw`\bya\s+(?:esta|estan|quedo|quedaron|te\s+lo\s+tengo|lo\s+tengo)\s+(?:apartad[oa]s?|reservad[oa]s?|separad[oa]s?|bloquead[oa]s?)\b`,
+  String.raw`\b(?:is|are)\s+(?:being\s+)?(?:validated|confirmed|reserved|held)\s+(?:by|with)\s+the\s+team\b`,
+  String.raw`\b(?:we\s+are|we'?re)\s+(?:validating|confirming|holding|reserving)\b`,
+  String.raw`\b(?:is|are)\s+already\s+(?:on\s+hold|reserved|held|booked)\b`,
+].join('|'));
+
+/**
  * `normalize()` folds only ASCII punctuation, and drafts often carry curly quotes
  * ("If you’d rather not", "Reply “STOP”"). Folded here only: the shared `normalize()`
  * also feeds the yes/no classifier, which must not change.
@@ -677,6 +692,7 @@ export function validateConsentAsk(reply: string): ConsentAskValidation {
   // Sales policy: the ask never offers an exit from future contact. A refusal is
   // only honoured when the customer writes it unprompted (opt-out path).
   if (OPT_OUT_OFFER_PATTERN.test(optOutText(text))) return { ok: false, reason: 'opt_out_offer' };
+  if (IN_PROGRESS_CLAIM.test(optOutText(text))) return { ok: false, reason: 'in_progress_claim' };
 
   // The marker stays the contract. Accepting a markerless draft is a bounded
   // fallback for prompt variance, and only when the draft's own question is an

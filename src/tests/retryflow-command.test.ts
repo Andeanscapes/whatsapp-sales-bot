@@ -10,7 +10,9 @@ const { mockLlmComplete } = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/llm/deepseek-llm-client.js', () => ({
-  DeepSeekLlmClient: vi.fn().mockImplementation(() => ({ complete: mockLlmComplete })),
+  DeepSeekLlmClient: vi.fn().mockImplementation(function () {
+    return { complete: mockLlmComplete };
+  }),
 }));
 
 vi.mock('../services/budget-guard.js', () => ({
