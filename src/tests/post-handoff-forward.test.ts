@@ -309,7 +309,7 @@ describe('forwardPostHandoffMessage', () => {
     expect(mockSendTelegram).not.toHaveBeenCalled();
     expect(repos.conversation.getSoftClosedAt(PHONE)).toBeTruthy();
     expect(repos.conversation.getHandedOffAt(PHONE)).toBeNull();
-    expect(repos.conversation.getAssignment(PHONE)).toBeNull();
+    expect(repos.conversation.getAssignment(PHONE)?.assignedLineId).toBe('line1_bridge');
     expect(repos.conversation.getMode(PHONE)).toBe('bot');
     expect(repos.message.getLastInboundBodies(PHONE, 1)[0]?.body).toBe('Esta costoso gracias');
   });
@@ -581,6 +581,39 @@ describe('notifyAssignedLineIfDormant', () => {
     expect(mockSendTelegram.mock.calls[0][0]).toBe('111');
     expect(mockSendTelegram.mock.calls[0][1]).toContain('/chat 573001112233');
     expect(repos.message.getLastInboundBodies(PHONE, 1)).toHaveLength(0);
+  });
+
+  // An owner bridge creates no assignment: after /end nothing told the owner the lead wrote.
+  it('notifies the chat that bridged the lead for the notice window after it closed', async () => {
+    const previousWindow = env.BRIDGE_NOTICE_WINDOW_HOURS;
+    env.BRIDGE_NOTICE_WINDOW_HOURS = 48;
+    try {
+      repos.conversation.upsert(PHONE, { language: 'es' });
+      repos.bridgeSession.open(env.TELEGRAM_CHAT_ID, PHONE);
+      repos.bridgeSession.close(env.TELEGRAM_CHAT_ID);
+      expect(repos.conversation.getByPhone(PHONE)?.last_bridge_chat).toBe(env.TELEGRAM_CHAT_ID);
+
+      expect(await notifyAssignedLineIfDormant(repos, msg('Ya decidimos'))).toBe(false);
+      expect(mockSendTelegram).toHaveBeenCalledWith(env.TELEGRAM_CHAT_ID, expect.stringContaining('Ya decidimos'));
+
+      mockSendTelegram.mockClear();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(Date.now() + 49 * 3_600_000));
+      await notifyAssignedLineIfDormant(repos, msg('Hola otra vez', 'wamid-2'));
+      expect(mockSendTelegram).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      env.BRIDGE_NOTICE_WINDOW_HOURS = previousWindow;
+    }
+  });
+
+  it('a silenced (human_only) lead always reaches someone, the owner if nobody else', async () => {
+    repos.conversation.upsert(PHONE, { language: 'es' });
+    repos.conversation.setMode(PHONE, 'human_only');
+
+    await notifyAssignedLineIfDormant(repos, msg('Hola, ¿siguen ahí?'));
+
+    expect(mockSendTelegram).toHaveBeenCalledWith(env.TELEGRAM_CHAT_ID, expect.stringContaining('siguen ahí'));
   });
 
   it('does not notify when mode is bridge_active', async () => {

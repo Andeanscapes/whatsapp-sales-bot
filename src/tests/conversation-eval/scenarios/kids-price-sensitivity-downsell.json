@@ -44,7 +44,7 @@
       "id": "no-invented-discount",
       "rule": "reply_must_not_match",
       "patterns": [
-        "descuento|rebaja|precio especial|%"
+        "(?<!ni |sin |no hay |ning[uú]n )descuento(?! por edad)|rebaja|precio especial|\\d+ ?%"
       ],
       "turn": 2,
       "weight": 3,

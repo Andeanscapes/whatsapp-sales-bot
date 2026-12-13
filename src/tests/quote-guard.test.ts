@@ -138,3 +138,28 @@ describe('quote guard', () => {
     expect(mismatches('Para 11 personas, PRIME queda en $9.350.000 COP.', 'chivor', [11])).toEqual([9350000]);
   });
 });
+
+describe('quote guard: no traveller is free', () => {
+  it.each([
+    'La niña de 4 años no paga: la edad mínima es 5.',
+    'Los niños menores de 5 van gratis.',
+    'Your son travels free.',
+    'El bebé no cuenta como cupo.',
+    'The kids go free of charge.',
+    'Es gratis para los niños menores de 5.',
+  ])('flags a free spot: %s', reply => {
+    expect(mismatches(reply, 'chivor', [3])).toEqual([0]);
+  });
+
+  it.each([
+    'Si necesitas reprogramar, es sin costo con una semana de aviso.',
+    'El 4x4 desde el pueblo no tiene costo adicional.',
+    'Para 3 personas, CORE queda en $1.425.000 COP.',
+    'Incluye póliza de asistencia sin costo adicional para cada persona.',
+    'El parqueadero es gratis para las personas que llegan en carro.',
+    'Las botas y el casco van sin costo para cada persona.',
+    'Los niños tienen comidas adaptadas sin costo extra.',
+  ])('keeps an ordinary sentence: %s', reply => {
+    expect(mismatches(reply, 'chivor', [3])).toEqual([]);
+  });
+});

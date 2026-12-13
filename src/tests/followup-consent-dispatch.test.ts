@@ -277,3 +277,22 @@ describe('consent ask — draft rejection stays bounded and observable', () => {
     expect(eventFor('c2')?.status).toBe('accepted');
   });
 });
+
+// Live 2026-12-07 a consent ask reopened "PRIME para el 24 de octubre" in December.
+describe('consent ask never reopens a past date', () => {
+  it.each([
+    ['5 de enero de 2020', false],
+    ['5 de enero de 2099', true],
+  ] as const)('stored date %s reaches the ask prompt: %s', async (date, shown) => {
+    seedAskableLead();
+    repos.conversation.upsert(PHONE, { collected_date: date });
+    const completeSpy = vi.spyOn(llmClient, 'complete')
+      .mockResolvedValueOnce(draft('¿Te puedo escribir más adelante?\n[[FOLLOWUP_CONSENT]]'));
+
+    await runConsentAskCycle(repos);
+
+    const prompt = completeSpy.mock.calls[0]?.[0].systemPrompt ?? '';
+    expect(prompt.includes(date)).toBe(shown);
+    expect(prompt).toContain('No retomes una fecha que ya pasó');
+  });
+});

@@ -59,8 +59,23 @@ export const dynamicPlanPricingSchema = z.object({
   maxQuotedPeople: z.number().int().positive().optional(),
 }).strict();
 
+/**
+ * Group-size pricing for an add-on (owner 2026-12, "noche de llegada"): 1 traveller pays
+ * `individual`, 2 pay `couple`, each traveller beyond two adds `individual`.
+ */
+export const addonPricingSchema = z.object({
+  individual: z.number().int().nonnegative(),
+  couple: z.number().int().nonnegative(),
+  calculation: z.enum(['couple_plus_each_extra']),
+}).strict();
+
 export const dynamicAddonSchema = z.object({
   label: z.string(),
+  pricing: addonPricingSchema.optional(),
+  /** False when the plan deposit is not charged on this add-on (default: charged). */
+  depositApplies: z.boolean().optional(),
+  /** Words the customer uses to name or accept this add-on. */
+  selectionAliases: z.array(z.string().min(1)).optional(),
   pp: z.number().int().nonnegative().optional(),
   price: z.number().int().nonnegative().optional(),
   max: z.number().int().positive().optional(),
@@ -80,7 +95,7 @@ const dynamicAddonLegacySchema = dynamicAddonSchema.extend({
 
 export const dynamicClarificationsSchema = z.object({
   experience: z.array(z.string().min(1)).default([]),
-  plans: z.record(z.array(z.string().min(1))).default({}),
+  plans: z.record(z.string(), z.array(z.string().min(1))).default({}),
 }).strict();
 
 // ---------------------------------------------------------------------------
@@ -279,6 +294,26 @@ export const sharedFactsSchema = z.object({
 }).strict();
 
 /**
+ * Owner-approved offer: the team can call a customer who asks for a call. Absent →
+ * the bot never offers a call. Spanish fragment; the model translates.
+ */
+export const callbackOfferSchema = z.object({
+  /** When the team calls, e.g. "lunes a viernes de 8 a.m. a 6 p.m.". */
+  teamHours: z.string().min(1),
+}).strict();
+
+/**
+ * Owner-approved closing incentive with an expiry. Used only on the T3b / POST-CTA
+ * close and never after `validUntil` (Bogotá calendar day, inclusive).
+ */
+export const closingIncentiveSchema = z.object({
+  /** The exact owner-approved fact, in Spanish; the model translates. */
+  text: z.string().min(1),
+  /** Last Bogotá calendar day the fact may be used, `YYYY-MM-DD`. */
+  validUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealCalendarDate, 'validUntil must be a real calendar date'),
+}).strict();
+
+/**
  * Site-owned narrative. Logistics, climate, mine, inclusions, and copy that only
  * apply at one location (e.g. Chivor) live here — never on the experience root —
  * so a second site cannot inherit Chivor facts by accident.
@@ -318,7 +353,7 @@ const dynamicAvailabilitySchema = z.object({
   tz: z.string().default('America/Bogota'),
   dates: z.array(dynamicDateSchema).default([]),
   rule: z.string().default(''),
-}).strict().default({ tz: 'America/Bogota', dates: [], rule: '' });
+}).strict().prefault({ tz: 'America/Bogota', dates: [], rule: '' });
 
 const dynamicRulesSchema = z.union([z.string(), z.array(z.string())]).default('');
 
@@ -342,7 +377,7 @@ const dynamicSitePlanSchema = z.object({
   pricing: dynamicPlanPricingSchema.optional(),
   clarifications: z.array(z.string().min(1)).default([]),
   addons: z.array(z.string()).default([]),
-  media: dynamicSitePlanMediaSchema.default({ planImages: [] }),
+  media: dynamicSitePlanMediaSchema.prefault({ planImages: [] }),
 }).merge(v11PlanNarrativeSchema).strict();
 
 const dynamicSiteMediaSchema = z.object({
@@ -363,7 +398,7 @@ const dynamicSiteMediaSchema = z.object({
    * theme. Keys must be declared in `media.types`. Used for deterministic
    * contextual image selection post-LLM.
    */
-  typeKeywords: z.record(z.array(z.string().min(1))).default({}),
+  typeKeywords: z.record(z.string(), z.array(z.string().min(1))).default({}),
 }).strict();
 
 /**
@@ -402,7 +437,7 @@ const dynamicEntrySegmentSchema = z.object({
    * image selection chooses from reply-matched types that still have unseen photos.
    * Each type must be declared in the site's media.types vocabulary.
    */
-  contextualMediaTypes: z.array(z.string().min(1)).min(1).refine(
+  contextualMediaTypes: z.array(z.string().min(1)).min(1, 'Entry segment contextualMediaTypes must contain at least 1 element').refine(
     types => new Set(types).size === types.length,
     'Entry segment contextualMediaTypes must not contain duplicates',
   ).optional(),
@@ -426,7 +461,7 @@ const dynamicEntrySegmentSchema = z.object({
   }
 });
 
-const dynamicEntrySegmentsSchema = z.record(dynamicEntrySegmentSchema).superRefine((segments, ctx) => {
+const dynamicEntrySegmentsSchema = z.record(z.string(), dynamicEntrySegmentSchema).superRefine((segments, ctx) => {
   for (const [code, segment] of Object.entries(segments)) {
     if (!/^[CHR]\d{2}$/.test(code)) {
       ctx.addIssue({
@@ -456,11 +491,11 @@ const dynamicSiteSchema = z.object({
   clarifications: z.array(z.string().min(1)).default([]),
   // The addon CATALOG for this site only. A plan's eligibility (`plans.*.addons[]`)
   // must reference a key here; validate-dynamic.ts enforces that referentially.
-  addons: z.record(dynamicAddonSchema).default({}),
+  addons: z.record(z.string(), dynamicAddonSchema).default({}),
   rules: dynamicRulesSchema,
-  media: dynamicSiteMediaSchema.default({ gallery: [] }),
+  media: dynamicSiteMediaSchema.prefault({ gallery: [] }),
   availability: dynamicAvailabilitySchema,
-  plans: z.record(dynamicSitePlanSchema),
+  plans: z.record(z.string(), dynamicSitePlanSchema),
   // Keyed by entry marker code. Absent on the v9/legacy shapes, which never
   // carried campaign segments — those default to `{}` and fall back to the
   // generic first-contact path in the sales skill.
@@ -488,11 +523,13 @@ const dynamicExperienceSitesSchema = z.object({
   clarifications: z.array(z.string().min(1)).default([]),
   currency: z.string().default('COP'),
   paymentPolicy: dynamicPaymentPolicySchema.optional(),
-  sites: z.record(dynamicSiteSchema),
+  sites: z.record(z.string(), dynamicSiteSchema),
   // Multi-site context and coming-soon destinations. Present only if the
   // experience spans 2+ locations.
   siteSelection: siteSelectionSchema.optional(),
   sharedFacts: sharedFactsSchema.optional(),
+  callbackOffer: callbackOfferSchema.optional(),
+  closingIncentive: closingIncentiveSchema.optional(),
   /** Emerald-culture video links valid for every site of the experience. */
   cultureReels: z.array(videoLinkSchema).optional(),
 }).merge(v11ExperienceNarrativeSchema).strict().superRefine((experience, ctx) => {
@@ -518,10 +555,10 @@ const dynamicPlanUnifiedSchema = z.object({
 const dynamicExperienceUnifiedSchema = z.object({
   status: z.enum(['active', 'inactive']).optional(),
   clarifications: z.array(z.string().min(1)).default([]),
-  plans: z.record(dynamicPlanUnifiedSchema),
+  plans: z.record(z.string(), dynamicPlanUnifiedSchema),
   pricing: z.object({
     currency: z.string().default('COP'),
-    addons: z.record(dynamicAddonSchema).default({}),
+    addons: z.record(z.string(), dynamicAddonSchema).default({}),
     paymentPolicy: dynamicPaymentPolicySchema.optional(),
     rules: dynamicRulesSchema,
   }).strict(),
@@ -534,8 +571,8 @@ const dynamicExperienceLegacySchema = z.object({
   clarifications: dynamicClarificationsSchema.optional(),
   pricing: z.object({
     currency: z.string().default('COP'),
-    plans: z.record(dynamicPlanPricingSchema),
-    addons: z.record(dynamicAddonLegacySchema).default({}),
+    plans: z.record(z.string(), dynamicPlanPricingSchema),
+    addons: z.record(z.string(), dynamicAddonLegacySchema).default({}),
     paymentPolicy: dynamicPaymentPolicySchema.optional(),
     rules: dynamicRulesSchema,
   }).strict(),
@@ -661,7 +698,7 @@ export const dynamicMediaSchema = z.union([dynamicBrandMediaSchema, dynamicLegac
 const referentAttributionSchema = z.object({
   profileId: z.string().min(1),
   version: z.number().int().positive(),
-  sources: z.record(z.object({
+  sources: z.record(z.string(), z.object({
     role: z.string().min(1),
     sourceLabel: z.string().min(1),
   }).strict()),
@@ -737,7 +774,7 @@ const dynamicDataBaseSchema = z.object({
     }).strict(),
   }).strict().optional(),
   media: dynamicMediaSchema.optional(),
-  experiences: z.record(dynamicExperienceSchema),
+  experiences: z.record(z.string(), dynamicExperienceSchema),
 }).strict().superRefine((data, ctx) => {
   const credentialPath = findPaymentCredential({
     payments: data.payments,

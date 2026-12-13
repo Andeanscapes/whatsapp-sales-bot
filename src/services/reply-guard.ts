@@ -132,6 +132,113 @@ export function isExplicitSalesDecline(text: string): boolean {
   return /\b(?:no gracias|gracias igual|gracias de todos modos|en otro momento|otra oportunidad|por ahora no|no me interesa|mejor no|no quiero seguir|no quiero continuar|no sigamos|dejemoslo|lo dejamos ahi|lo dejo ahi|i'?ll pass|no thanks|not interested|not now|let'?s stop)\b/i.test(norm);
 }
 
+const NEGATIVE_PHRASE = /\b(?:no me interesa|no nos interesa|no gracias|no quiero|no queremos|mejor no|no me llama|not interested|no thanks|don'?t want)\b/;
+const TARGETED_ITEM = /\b(?:cabalgatas?|caballos?|segunda mina|pasadia|basic|core|prime|transporte|traslado|4x4|hospedaje|esa fecha|ese dia|esa salida|ese fin de semana|esas fechas|(?:en|para) (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)|el \d{1,2}(?: de \w+)?|horse ?(?:back|riding)|second mine|day trip|transport|that date|that day|those dates)\b/;
+// The whole trip, also as "ya no vamos a ir": a date named in that sentence is not a preference.
+const WHOLE_OFFER = /\b(?:tour|experiencia|viaje|nada|ninguno|ninguna|todo|trip|experience|anything|nothing)\b|\bya no (?:vamos|voy|podemos|puedo)?\s?(?:a )?(?:ir|viajar)\b|\bno (?:vamos|voy) a (?:ir|viajar)\b|\bnot going\b/;
+
+/**
+ * A negative aimed at one plan feature, plan, date or add-on ("la cabalgata no me
+ * interesa", "no gracias, esa fecha no") is a preference the LLM answers with another
+ * plan or date. Only a decline of the whole offer soft-closes.
+ */
+export function isTargetedNegative(text: string): boolean {
+  const norm = normalizeText(text);
+  return NEGATIVE_PHRASE.test(norm) && TARGETED_ITEM.test(norm) && !WHOLE_OFFER.test(norm);
+}
+
+/**
+ * A customer postponing the decision after a quote ("te confirmo en la tarde",
+ * "lo reviso con mi pareja y te aviso"). Not a decline: the lead is still in the chat.
+ */
+// When the customer will come back: a time word, or "cuando lo decidamos".
+const DEFERRAL_LATER = String.raw`(?:luego|despues|mas tarde|manana|pasado manana|ahorita|en un rato|en la tarde|en la noche|en la manana|en estos dias|esta semana|la otra semana|el fin de semana|proximamente|pronto|cuando (?:sepa|sepamos|decida|decidamos|lo hable|lo hablemos|tenga|tengamos|confirme|confirmemos|pueda|podamos))`;
+const LATER_EN = String.raw`(?:later|tomorrow|tonight|soon|this week|next week)`;
+// A promise to come back, never a verb that introduces information: "te confirmo que somos
+// 4", "te cuento que…" and "Hola, te escribo porque…" carry content and are not postponements.
+const DEFERRAL_ES = new RegExp(String.raw`\b(?:te|le|les) (?:confirmo|confirmamos|aviso|avisamos|informo|informamos|escribo|escribimos|cuento|contamos)(?:\s+${DEFERRAL_LATER}\b|\s*$)|\b${DEFERRAL_LATER} (?:te|le|les) (?:escribo|contacto|confirmo|aviso|informo|cuento)\b`);
+const DEFERRAL_EN = new RegExp(String.raw`\b(?:i'?ll|i ll|we'?ll|we ll|will) (?:let you know|get back to you)\b|\b(?:i'?ll|i ll|we'?ll|we ll|will) (?:confirm|text you|write you)(?:\s+${LATER_EN}\b|\s*$)`);
+
+export function isPostQuoteDeferral(text: string): boolean {
+  const norm = normalizeText(text).trim();
+  if (isExplicitSalesDecline(text)) return false;
+  return isPartnerConsultPause(text) || DEFERRAL_ES.test(norm) || DEFERRAL_EN.test(norm);
+}
+
+/** The customer asks the team to call them ("llámame", "me pueden llamar", "call me"). */
+export function isCallRequest(text: string): boolean {
+  const norm = normalizeText(text);
+  // "me llaman"/"me llamas" only as a request ("¿me llaman mañana?"); "las minas me llaman la
+  // atención" is not one.
+  return /\b(?:llamame|llamenme|llamanos|me (?:pueden|puedes|podrian|podrias|puede) llamar|que me llamen|prefiero (?:una )?llamada|call me|give me a call|can you call|could you call)\b/.test(norm)
+    || /\bme (?:llaman|llamas)(?:\s+(?:por favor|porfa|manana|hoy|luego|despues|mas tarde|al|a este))?\s*$/.test(norm);
+}
+
+/**
+ * Getting there is the friction: the single public bus leaves Bogotá after the plan
+ * starts (Dec 2026: both confirmed bookings bought the arrival night for this reason).
+ */
+const ARRIVAL_FRICTION = /\b(?:bus|buses|buseta|flota|terminal|transporte publico|madrug\w*|muy temprano|otra opcion para llegar|otra forma de llegar|como (?:se )?llega|como llego|como llegamos|como podemos llegar|sale desde bogota|salida desde bogota|desde bogota|viaje largo|me queda lejos|nos queda lejos|se nos dificulta el horario|se le dificulta (?:un poco )?el horario|public transport|by bus|the bus|how do (?:i|we) get there|too early|long drive)\b/;
+
+export function isArrivalFriction(text: string): boolean {
+  return ARRIVAL_FRICTION.test(normalizeText(text));
+}
+
+/** "¿Cómo sería el plan de 3 días 2 noches?": wants an extra night, not a different plan. */
+export function isExtraNightRequest(text: string): boolean {
+  return /\b(?:3|tres) dias\b|\b(?:2|dos) noches\b|\b3d\s*\/?\s*2n\b|\b(?:3|three) days\b|\b(?:2|two) nights\b|\bnoche (?:extra|mas|adicional)\b|\bextra night\b/.test(normalizeText(text));
+}
+
+function namesAlias(norm: string, aliases: readonly string[]): boolean {
+  return aliases.some(alias => {
+    const needle = normalizeText(alias);
+    return needle.length > 0 && norm.includes(needle);
+  });
+}
+
+// Our question offers the add-on itself ("¿Te la sumo?", "shall I add it?"): only then does a
+// bare yes accept it. A yes to "¿Les reviso cupo para el 9?" in the same message does not.
+const ADDON_OFFER_QUESTION = /\b(?:te|se|les) (?:la|lo) (?:sumo|agrego|incluyo|dejo|anoto)\b|\b(?:la|lo) (?:quieres|quieren|sumamos|agregamos|incluimos)\b|\b(?:sumamos|agregamos|incluimos|anotamos)\b|\bshall i add\b|\b(?:add|include) it\b|\bwant (?:it|me to add)\b/;
+
+/** The last question sentence of a bot message (text after the last opening "¿", or the last "?" sentence). */
+function lastQuestionSentence(text: string): string | null {
+  const end = text.lastIndexOf('?');
+  if (end < 0) return null;
+  const head = text.slice(0, end + 1);
+  const start = Math.max(head.lastIndexOf('¿'), head.lastIndexOf('.', end - 1), head.lastIndexOf('\n'), head.lastIndexOf('!'));
+  return head.slice(start + 1).trim();
+}
+
+const ADDON_ACCEPT = /\b(?:si|claro|dale|listo|perfecto|quiero|queremos|agrega\w*|suma\w*|incluye\w*|tomamos|tomo|me interesa|nos interesa|de una|hagamosle|yes|add|include|we'?ll take|sounds good)\b/;
+const ADDON_DECLINE = /\b(?:no (?:quiero|queremos|necesito|necesitamos|hace falta|gracias)|sin la noche|mejor no|no la|without|no thanks|don'?t need)\b/;
+
+/**
+ * The customer accepts (true) or declines (false) a catalog add-on, or says nothing
+ * about it (null). Naming it with intent counts ("sí, agreguemos la noche de llegada");
+ * so does a bare yes to our own question that named it.
+ */
+export function addonDecision(text: string, aliases: readonly string[], lastAssistantText: string | null): boolean | null {
+  if (aliases.length === 0) return null;
+  const norm = normalizeText(text);
+  const named = namesAlias(norm, aliases);
+  // A bare yes answers our last QUESTION: it accepts only when that question offers the add-on.
+  const question = lastAssistantText ? lastQuestionSentence(lastAssistantText) : null;
+  const questionNorm = question ? normalizeText(question) : '';
+  const offeredLast = question != null && lastAssistantText != null
+    && namesAlias(normalizeText(lastAssistantText), aliases)
+    && (namesAlias(questionNorm, aliases) || ADDON_OFFER_QUESTION.test(questionNorm));
+  if (!named && !offeredLast) return null;
+  if (ADDON_DECLINE.test(norm)) return named || offeredLast ? false : null;
+  if (named && ADDON_ACCEPT.test(norm) && !/[?¿]/.test(text)) return true;
+  if (!named && offeredLast && SHORT_BOOKING_AFFIRMATION.test(norm) && !/[?¿]/.test(text)) return true;
+  return null;
+}
+
+/** The customer names a catalog add-on (to explain it does not apply to their plan). */
+export function namesAddon(text: string, aliases: readonly string[]): boolean {
+  return namesAlias(normalizeText(text), aliases);
+}
+
 export function isNonSalesInquiry(text: string): boolean {
   return /\b(?:vacantes?|empleo|trabajo|hoja\s+de\s+vida|curr[ií]culum|curriculum|ingeniero\s+de\s+minas|job\s+opening|job\s+application|resume|hiring)\b/i.test(text);
 }
@@ -407,6 +514,9 @@ const SOFT_RESERVATION_QUESTION_PATTERNS: readonly RegExp[] = [
   /(?:would you like to book|shall we book|want to reserve)/,
   /(?:qu[eé] te parece|te encaja|es lo que buscabas|te suena|te interesa)/,
   /(?:what do you think|does that work|interested|sound good)/,
+  // T3a action question tied to the date ("¿Vamos con el 27?"), same routing as "¿qué te parece?".
+  // Dates only: "¿Vamos con el PRIME?" chooses a plan and must not read as booking intent.
+  /(?:(?:vamos|seguimos) con (?:el \d{1,2}\b|(?:esa|esta) fecha)|shall we go with the \d{1,2}(?:st|nd|rd|th)?\b|go ahead with the \d{1,2}(?:st|nd|rd|th)?\b)/,
   /(?:quieres que revisemos|validamos disponibilidad|confirmamos)/,
   /(?:revision de reserva|dejarlo para revision|lo dejemos para revision|pasarlo al equipo|paso (?:esto |todo )?al equipo)/,
   /(?:want (?:me|us) to check|shall (?:I|we) check availability)/,
@@ -443,6 +553,19 @@ export function isExplicitCloseCtaConfirmation(
   if (!lastAssistantQuestion) return false;
   if (!SHORT_BOOKING_AFFIRMATION.test(normalizeText(message))) return false;
   return matchesCloseCtaQuestion(lastAssistantQuestion);
+}
+
+// The bot offering to check availability for a date ("¿Les reviso cupo para el 16?",
+// "¿Revisamos el cupo del 9 de enero?", "¿Vamos con el 27?"). The skills teach this
+// question, yet a "sí" to it raised no alert unless name and transport were known:
+// live 2026-12-10 "Si porfa" with price, date and 4 people paged nobody.
+const CUPO_OFFER_QUESTION = /\b(?:(?:te|les) (?:reviso|valido|confirmo)|(?:revisamos|validamos|confirmamos|reviso|valido))\s+(?:el\s+)?cupo\b|\b(?:vamos|seguimos) con el \d{1,2}\b|\b(?:check|confirm)(?:ing)? (?:the )?availability\b|\b(?:shall|should) we go with the \d{1,2}/;
+
+/** A short yes to the bot's own offer to check a date's availability. */
+export function isCupoOfferAccepted(message: string, lastAssistantQuestion: string | null): boolean {
+  if (!lastAssistantQuestion || isReservationIntentNegated(message)) return false;
+  if (!SHORT_BOOKING_AFFIRMATION.test(normalizeText(message))) return false;
+  return CUPO_OFFER_QUESTION.test(normalizeText(lastAssistantQuestion));
 }
 
 export function isReservationIntentOrConfirmation(

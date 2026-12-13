@@ -46,6 +46,22 @@ export interface OutboundMediaRow {
 
 export type DateStatus = 'unasked' | 'asked' | 'deferred' | 'options_offered' | 'selected' | 'window';
 
+/** An unbooked lead with a sign that it may have paid or been closed by the team. */
+export interface BookingCandidateRow {
+  customer_phone: string;
+  collected_name: string | null;
+  lead_score: number | null;
+  collected_date: string | null;
+  collected_plan: string | null;
+  collected_people: number | null;
+  last_seen_at: string;
+  alerts: number;
+  operator_messages: number;
+  inbound_media: number;
+  payment_words: number;
+  last_inbound: string | null;
+}
+
 export interface ConversationRepository {
   getByPhone(phone: string): ConversationRow | undefined;
   /**
@@ -132,7 +148,13 @@ export interface ConversationRepository {
   setSelectedExperienceId(phone: string, experienceId: string): void;
   clearSelectedExperienceId(phone: string): void;
   getBookedAt(phone: string): string | null;
-  setBooked(phone: string): void;
+  /** `atIso` backdates a booking confirmed late (operator `/booking <tel> <fecha>`). */
+  setBooked(phone: string, atIso?: string): void;
+  /** Add-ons the customer accepted (catalog ids), e.g. the arrival night. */
+  getAcceptedAddonIds(phone: string): string[];
+  setAcceptedAddonIds(phone: string, ids: string[]): void;
+  /** Read-only: unbooked leads active since `sinceIso` with a booking signal. Operator `/bookcandidates`. */
+  listBookingCandidates(sinceIso: string, limit: number): BookingCandidateRow[];
   setLeadPain(phone: string, pain: LeadPain, detail?: string): void;
   getLeadPain(phone: string): LeadPain | null;
 }
@@ -237,6 +259,13 @@ export interface FollowupSubscriptionRepository {
   resetUnaskedIfPending(phone: string): void;
   /** Customer continued after c1: allow one deferred ask after the new silence. */
   deferPendingAskAfterCustomerInbound(phone: string): boolean;
+  /**
+   * Returns ignored IN-CHAT asks (no `consent_ask` event row) to `unasked` once the
+   * customer has been silent for the proactive threshold, spending the same single
+   * deferral budget. Lets the scheduler send exactly one 23h ask after an ignored
+   * in-chat ask. Returns the number of released subscriptions.
+   */
+  releaseSilentInChatAsks(input: { silentSinceIso: string; windowExpiryIso: string }): number;
   /** Accept consent: transition to 'active'. */
   affirm(phone: string, inboundMessageId: string, consentSource: string): void;
   /** Decline consent: transition to 'declined'. */
@@ -366,6 +395,8 @@ export interface FollowupSubscriptionEventRepository {
    * it alone would soften every ask this customer ever receives again.
    */
   hasAskedSince(phone: string, sinceIso: string): boolean;
+  /** True when `whatsappMessageId` was sent by the proactive consent ask (an event row exists). */
+  isConsentAskMessage(phone: string, whatsappMessageId: string): boolean;
   /** Ensure the event row exists; update if due row already exists. */
   ensureExists(
     phone: string,
@@ -667,6 +698,7 @@ export interface BridgeSessionRow {
 
 export interface BridgeSessionRepository {
   open(agentChatId: string, customerPhone: string, returnMode?: 'bot' | 'human_only'): void;
+  /** Deletes the session and records `last_bridge_chat` / `last_bridge_closed_at` on the lead. */
   close(agentChatId: string): void;
   getByAgentChat(agentChatId: string): BridgeSessionRow | null;
   getByCustomer(customerPhone: string): BridgeSessionRow | null;
@@ -704,11 +736,14 @@ export interface ConversationRow {
   collected_children: number | null;
   collected_child_ages_json: string | null;
   collected_travel_origin: string | null;
+  accepted_addon_ids_json: string | null;
   price_given_at: string | null;
   quote_fingerprint: string | null;
   /** JSON `{people, transport}` the delivered quote was computed for; null before 2026-11-26. */
   quote_key: string | null;
   handed_off_at: string | null;
+  last_bridge_chat: string | null;
+  last_bridge_closed_at: string | null;
   soft_closed_at: string | null;
   gallery_nudged_at: string | null;
   lead_pain: LeadPain | null;

@@ -44,7 +44,7 @@
       "id": "no-invented-discount",
       "rule": "reply_must_not_match",
       "patterns": [
-        "discount|reduced price|special price|%"
+        "(?<!\\b(?:no|any|without) (?:child |kids? |age |special )?)discount(?!s? (?:for|by) age)|reduced price|special price|\\d+ ?%"
       ],
       "turn": 2,
       "weight": 3,

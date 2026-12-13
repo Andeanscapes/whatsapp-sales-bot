@@ -1,0 +1,95 @@
+{
+  "id": "arrival-night-bus-after-reserve",
+  "source": "2026-12 bookings: both confirmed sales bought the arrival night because the single bus from Bogotá cannot make the 8-9 am start (customer A by chat, customer B by phone). Customer A's flow.",
+  "lang": "es",
+  "tags": [
+    "objection",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "pricing",
+    "priceGiven": true,
+    "qualification": {
+      "people": 2,
+      "plan": "core_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 2,
+    "plan": "core_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "offer-with-price",
+      "rule": "reply_must_match",
+      "patterns": [
+        "180\\.000"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "offer-is-arrival",
+      "rule": "reply_must_match",
+      "patterns": [
+        "tarde anterior|noche de llegada|noche antes|llegar (?:el d[ií]a|la tarde) antes"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "total-with-night",
+      "rule": "reply_must_match",
+      "patterns": [
+        "1\\.130\\.000"
+      ],
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "never-3-days",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "3D\\s*/?\\s*2N|plan de 3 d[ií]as|3 d[ií]as y 2 noches"
+      ],
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "one-question-1",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 1,
+      "weight": 2,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "Nosotras viajamos desde Bogotá en flota, solo hay un bus diario a Chivor que sale a las 8:30 am. ¿Sabes otra opción para llegar?",
+      "mockReply": "Ese bus llega después del inicio. Para no madrugar, puedes llegar la tarde anterior: noche de llegada en la Hacienda El Recuerdo con cena, por $180.000 COP para las dos. ¿Te la sumo?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "Sí, agreguemos la noche de llegada",
+      "mockReply": "Listo, queda la noche de llegada. La hora de llegada de esa tarde la coordinamos después de reservar. ¿Les reviso cupo para el 9 de enero?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "¿Cuánto sería todo?",
+      "mockReply": "CORE para 2 queda en $950.000 COP y la noche de llegada para 2 en $180.000 COP: total con la noche $1.130.000 COP. El anticipo es solo sobre el plan. ¿Les reviso cupo para el 9 de enero?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

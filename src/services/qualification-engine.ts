@@ -1,4 +1,5 @@
 import type { Repositories } from '../db/repositories/index.js';
+import { extractCustomerContext } from './customer-context.js';
 import { normalizeText, detectLanguageOrNull, detectExplicitLanguageSwitch, detectAdOpenerLanguage, detectMessageLanguage, type SupportedLanguage } from './language-service.js';
 import type { FallbackReplies } from './skill-loader.js';
 import type { MergedQualification } from './types.js';
@@ -110,8 +111,9 @@ export interface QuoteScenario {
 const TRANSPORT_ASKED = /\b(?:con|incluye|incluido|incluida|incluyendo|sin|y\s+el)\s+(?:el\s+)?transporte\b|\btransporte\s+(?:incluido|aparte)\b|\b(?:with|including|without)\s+(?:the\s+)?transport(?:ation)?\b|\btransport(?:ation)?\s+included\b/;
 // A bare "si somos 4" is usually "Sí, somos 4" with the accent dropped: only "y si / pero si /
 // que tal si" or a conditional verb make it a what-if.
-const HYPOTHETICAL_COUNT = /\b(?:y|pero|que\s+tal)\s+si\s+(?:somos|vamos|llevo|llevamos)\b|\bsi\s+(?:fueramos|fuesemos|vinieramos|seriamos)\b|\by\s+(?:para|con)\s+\d|\bwhat\s+if\s+we\b|\b(?:and\s+)?for\s+\d+\s*\?|^\s*(?:y|and)\s+(?:para|for)\s+\d/;
-const DECLARATIVE_COUNT = /\b(?:al\s+final|finalmente|ahora\s+somos|ya\s+somos|seremos|iremos|somos|vamos|actually\s+we|we\s+are\s+now|now\s+we\s+are)\b/;
+const HYPOTHETICAL_COUNT = /\b(?:y|pero|que\s+tal)\s+si\s+(?:somos|vamos|voy|viajo|viajamos|llevo|llevamos)\b|\bsi\s+(?:fueramos|fuesemos|vinieramos|seriamos)\b|\by\s+(?:para|con)\s+\d|\bwhat\s+if\s+we\b|\b(?:and\s+)?for\s+\d+\s*\?|^\s*(?:y|and)\s+(?:para|for)\s+\d/;
+// Naming one's own family ("voy con mi esposa y mis 2 hijos") declares the group too.
+const DECLARATIVE_COUNT = /\b(?:al\s+final|finalmente|ahora\s+somos|ya\s+somos|seremos|iremos|somos|vamos|voy\s+con|viajo\s+con|actually\s+we|we\s+are\s+now|now\s+we\s+are)\b|\bmi\s+(?:esposa|esposo|pareja|novia|novio|senora|marido)\s+y\s+(?:yo|mis?|nuestros?)\b|\bmy\s+(?:wife|husband|partner)\s+and\s+(?:i|my|our)\b/;
 
 /**
  * Quote scenarios the customer asked for this turn, given the stored group size.
@@ -219,6 +221,9 @@ const CHILD_COUNT_WORDS: Record<string, number> = {
 };
 const ADULT_COUNT_RE = new RegExp(String.raw`\b${COUNT_TOKEN}\s*(?:adulto(?:s)?|adulta(?:s)?|adults?)\b`, 'i');
 const CHILD_COUNT_RE = new RegExp(String.raw`\b${COUNT_TOKEN}\s*(?:ninos?|ninas?|child(?:ren)?|kids)\b`, 'i');
+// "mi esposa y mis 2 hijos", "mi pareja y yo con nuestros dos hijos": the speaker, the partner
+// and the counted children. Live 2.7.0 (2026-12): a family of 4 was quoted "para 2 personas".
+const FAMILY_WITH_CHILDREN_RE = new RegExp(String.raw`\b(?:mi (?:esposa|esposo|pareja|novia|novio|senora|marido|mujer)|my (?:wife|husband|partner))\b.{0,40}?\b${COUNT_TOKEN}\s+(?:hijos?|hijas?|ninos?|ninas?|kids|children|sons|daughters)\b`, 'i');
 
 // "hijos de 16, 12 y 8" / "kids aged 16 and 12": the ages that follow a child noun.
 // Commas only before the final "y/and" item; punctuation is kept on purpose because
@@ -868,6 +873,14 @@ export function extractBookingFields(text: string, experience?: ActiveExperience
     fields.collected_people = bareCount;
   }
 
+  const familyMatch = !fields.collected_people && !mixedAdultsAndChildren ? normalized.match(FAMILY_WITH_CHILDREN_RE) : null;
+  const familyChildren = familyMatch ? parseCountWord(familyMatch[1]) : null;
+  if (familyChildren != null) {
+    fields.collected_adults = 2;
+    fields.collected_children = familyChildren;
+    fields.collected_people = 2 + familyChildren;
+  }
+
   // "Empareja por ahora" (live 2026-11-18) is "en pareja" typed together.
   const couplePattern = /\b(?:couple|pareja|empareja|enpareja|dos personas|2 personas|dos pilotos|mi esposo y yo|mi esposa y yo|mi novio y yo|mi novia y yo|mi pareja y yo|mi hija y yo|mi hijo y yo|mi (?:mam[aá]|madre|made) y yo|vamos dos|somos dos|somos 2|vamos 2|por ahora dos)\b/i;
   const soloPattern = /\b(?:sola|solo|voy sola|voy solo|ir[ií]a sola|ir[ií]a solo|yo sola|yo solo|una persona|1 persona|just me|only me|me alone|solo traveler)\b/i;
@@ -973,6 +986,9 @@ function extractPeopleFromReply(text: string): number | null {
   // "una o dos parejas" names two scenarios; "dos parejas" is four travellers. Read as a
   // bare number word, the first used to store 1.
   if (isAmbiguousPartyComparison(text)) return null;
+  // Answer to the neutral group question ("¿Viajarías por tu cuenta, en pareja o en grupo?").
+  // Only here, after our group question: elsewhere "por mi cuenta" means own transport.
+  if (/^(?:(?:yo|voy|viajo|iria|ir[ií]a|viajar[ií]a|seria|ser[ií]a)\s+)?(?:por mi (?:propia )?cuenta|on my own|by myself)\b/.test(normalizeText(text).trim())) return 1;
   const couples = /\b(\d{1,2}|dos|tres|cuatro|cinco)\s+parejas\b/.exec(normalizeText(text));
   if (couples) {
     const n = toPeople(couples[1]);
@@ -1170,7 +1186,66 @@ export function contextAwareExtract(message: string, repos: Repositories, phone:
   // With no stored plan it is still the first selection.
   if (storedPlan && isPlanQuestion(message) && (isPlanBrochureRequest(message) || !isPlanReference(message))) delete fields.collected_plan;
 
+  // English "a 4-year-old girl" carries an age the list parser above does not read; the
+  // age policy cue and the under-age alert need it stored like "una niña de 4 años".
+  const contextAges = extractCustomerContext(norm).childAges;
+  if (fields.collected_child_ages_json == null && contextAges && contextAges.length > 0) {
+    fields.collected_child_ages_json = JSON.stringify(contextAges);
+    if (typeof fields.collected_children !== 'number') fields.collected_children = contextAges.length;
+  }
+
+  const joiningChildren = announcedChildrenJoiningGroup(norm, fields, repos, phone);
+  if (joiningChildren != null) {
+    fields.collected_children = joiningChildren.children;
+    fields.collected_people = joiningChildren.people;
+  }
+
   return fields;
+}
+
+// The child must be announced as travelling: a bringing verb right before the child
+// phrase ("tenemos una niña", "vamos con nuestro hijo", "también viene mi hija", "we also
+// have a 4-year-old girl"). A bare mention is not a traveller: "Mi hija me recomendó el
+// tour" and "la niña de la foto" must not add a paid spot to the quote.
+const CHILD_PHRASE_ES = String.raw`(?:una?|mi|mis|nuestr[oa]s?|el|la|los|las|al|a la|\d{1,2}|dos|tres|cuatro)\s+(?:hij[oa]s?|ni[nñ][oa]s?|bebes?|nen[ea]s?|chiquit[oa]s?)`;
+const CHILD_PHRASE_EN = String.raw`(?:a|an|my|our|the|\d{1,2}|two|three)\s+(?:\d{1,2}\s+years?\s+old\s+)?(?:sons?|daughters?|kids?|child|children|girls?|boys?|bab(?:y|ies)|toddlers?)`;
+const DECLARED_CHILD = new RegExp(
+  String.raw`\b(?:tenemos|tengo|llevamos|llevo|traemos|traigo|viaja|viajan|viene|vienen|va|van|vamos|voy|iremos|ire|ir|iria|iriamos)\s+(?:tambien\s+)?(?:con\s+)?${CHILD_PHRASE_ES}\b`
+  + String.raw`|\bcon\s+${CHILD_PHRASE_ES}\b`
+  + String.raw`|\b(?:we|i)\s+(?:also\s+)?(?:have|bring|are bringing|am bringing|travel with|are travelling with|are traveling with)\s+${CHILD_PHRASE_EN}\b`
+  + String.raw`|\b(?:bringing|coming with|travelling with|traveling with|with)\s+${CHILD_PHRASE_EN}\b`,
+);
+// A gift or a child who is the subject of something else ("es un regalo para mi hija").
+const CHILD_NOT_TRAVELLING = /\b(?:regalo|para (?:mi|nuestr[oa]) hij[oa]|gift|for my (?:son|daughter))\b/;
+const CHILD_ALREADY_COUNTED = /\b(?:de ell[oa]s|de nosotr[oa]s|incluid[oa]s?|contando|entre ell[oa]s|uno es|una es|ya cont|including|one of (?:them|us)|already count)/;
+const CHILD_WHAT_IF = /\b(?:y|pero|que tal)\s+si\b|\bsi\s+(?:llevamos|llevo|vamos|voy)\b|\bwhat if\b/;
+
+/**
+ * A child announced after the group was stored ("Pareja", then "Tenemos una niña de 4
+ * años") joins the group: every child pays a full spot (catalog `agePolicy`). Live
+ * 2026-12-13 a couple with a 4-year-old was quoted for 2 and told the child was free.
+ * Only when the child is declared as travelling, this message names no total, the stored
+ * group has no children yet, and the message neither says the child is already counted,
+ * nor is a gift, nor asks a what-if.
+ */
+function announcedChildrenJoiningGroup(
+  message: string,
+  fields: Record<string, unknown>,
+  repos: Repositories,
+  phone: string,
+): { people: number; children: number } | null {
+  if (typeof fields.collected_people === 'number') return null;
+  const norm = normalizeText(message);
+  if (CHILD_WHAT_IF.test(norm) || CHILD_ALREADY_COUNTED.test(norm) || CHILD_NOT_TRAVELLING.test(norm)) return null;
+  if (!DECLARED_CHILD.test(norm)) return null;
+  const children = typeof fields.collected_children === 'number' && fields.collected_children > 0
+    ? fields.collected_children
+    : 1;
+  const stored = repos.conversation.getByPhone(phone);
+  const storedPeople = stored?.collected_people;
+  if (typeof storedPeople !== 'number' || storedPeople <= 0) return null;
+  if (typeof stored?.collected_children === 'number' && stored.collected_children > 0) return null;
+  return { people: storedPeople + children, children };
 }
 
 export function reconstructFromHistory(repos: Repositories, phone: string, current: Record<string, unknown>, experience?: ActiveExperience): Record<string, unknown> {

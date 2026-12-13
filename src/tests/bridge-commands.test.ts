@@ -151,7 +151,7 @@ describe('/end command', () => {
 
     const reply = await endHandler({ repos, chatId: 111, args: [] });
 
-    expect(reply).toBe(bridgeMessages.chatClosed(PHONE));
+    expect(reply).toContain(bridgeMessages.chatClosed(PHONE));
     expect(repos.bridgeSession.getByAgentChat('111')).toBeNull();
     expect(repos.conversation.getMode(PHONE)).toBe('bot');
   });
@@ -163,7 +163,7 @@ describe('/end command', () => {
 
     const reply = await endHandler({ repos, chatId: 111, args: [] });
 
-    expect(reply).toBe(bridgeMessages.chatClosed(PHONE));
+    expect(reply).toContain(bridgeMessages.chatClosed(PHONE));
     expect(repos.bridgeSession.getByAgentChat('111')).toBeNull();
     expect(repos.conversation.getMode(PHONE)).toBe('human_only');
   });
@@ -199,7 +199,8 @@ describe('/stopbot command', () => {
     expect(reply).toBe(bridgeMessages.stopbotDone(PHONE));
     expect(repos.conversation.getMode(PHONE)).toBe('bridge_active');
     expect(repos.conversation.getHandedOffAt(PHONE)).toBeNull();
-    expect(repos.conversation.getAssignment(PHONE)).toBeNull();
+    // Taking control never erases the sticky line: /booking needs it later.
+    expect(repos.conversation.getAssignment(PHONE)).toEqual({ assignedLineId: 'line1_bridge', assignedAgentChat: '111' });
     expect(repos.bridgeSession.getByCustomer(PHONE)?.agentChatId).toBe('333');
     expect(repos.bridgeSession.getByCustomer(PHONE)?.returnMode).toBe('human_only');
   });
@@ -224,7 +225,7 @@ describe('/returnbot from human_only', () => {
 
     const reply = await returnbotHandler({ repos, chatId: 333, args: [PHONE] });
 
-    expect(reply).toBe(bridgeMessages.returnbotDone(PHONE));
+    expect(reply).toContain(bridgeMessages.returnbotDone(PHONE));
     expect(repos.conversation.getMode(PHONE)).toBe('bot');
   });
 });

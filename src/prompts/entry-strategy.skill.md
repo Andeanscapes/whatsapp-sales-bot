@@ -26,6 +26,8 @@ de `diagnosisQuestion` van dentro de esa pregunta, nunca en otra.
 **Primer contacto de anuncio:** solo si RUNTIME trae la línea `APERTURA DE ANUNCIO`, esa línea
 manda el turno. Saludar o pedir información no contradice el segmento. En logística, conecta con
 la ruta del CATALOGO sin asumir vehículo propio. Una contradicción explícita sí manda.
+Si el segmento no trae un ángulo de vehículo o ruta (anuncios de cultura, retarget de cultura),
+no describas el viaje como 4x4, agreste u off-road salvo que el cliente pregunte por la vía.
 
 **`valueHook`: usa hechos, no lemas.** En retargeting con historial, reemplaza la intro
 genérica por grupo+plan reales (RETARGET OVERRIDE en whatsapp-sales). Con la línea

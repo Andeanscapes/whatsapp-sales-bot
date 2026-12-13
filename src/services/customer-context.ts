@@ -36,7 +36,11 @@ export function extractCustomerContext(message: string): CustomerContext {
   else if (/\b(?:bus|transporte p[uú]blico|public transport)\b/i.test(message)) context.transport = 'public';
   else if (/\b(?:transporte privado|private transport)\b/i.test(message)) context.transport = 'private';
   else if (/\b(?:transporte|recoger|pickup|transport)\b/i.test(message)) context.transport = 'ambiguous';
-  const childAges = [...message.matchAll(/\b(?:niñ[oa]|child|kid)\s+(?:de\s+)?(\d{1,2})\s*(?:años|anos|years? old)\b/gi)]
+  // English parity with "niña de 4 años": "a 4-year-old girl".
+  const childAges = [
+    ...message.matchAll(/\b(?:niñ[oa]|child|kid)\s+(?:de\s+)?(\d{1,2})\s*(?:años|anos|years? old)\b/gi),
+    ...message.matchAll(/\b(\d{1,2})[\s-]years?[\s-]old\s+(?:child|kid|girl|boy)\b/gi),
+  ]
     .map(match => Number(match[1]))
     .filter(age => Number.isInteger(age) && age >= 0 && age <= 17);
   if (childAges.length > 0) context.childAges = childAges;

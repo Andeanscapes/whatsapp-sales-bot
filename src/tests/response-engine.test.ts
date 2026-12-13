@@ -43,9 +43,11 @@ const { mockLlmComplete } = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/llm/deepseek-llm-client.js', () => ({
-  DeepSeekLlmClient: vi.fn().mockImplementation(() => ({
+  DeepSeekLlmClient: vi.fn().mockImplementation(function () {
+    return {
     complete: mockLlmComplete,
-  })),
+  };
+  }),
 }));
 
 vi.mock('../services/budget-guard.js', () => ({
@@ -2720,6 +2722,185 @@ describe('processMessage', () => {
     expect(mockLlmComplete).toHaveBeenCalled();
   });
 
+  describe('children always pay a full spot (live 2026-12-13: "la niña de 4 años no paga")', () => {
+    const seedCouple = (phone: string): void => {
+      repos.conversation.upsert(phone, { collected_people: 2, collected_plan: 'core_2d1n_chivor', lead_score: 40 });
+    };
+    const run = async (phone: string, message: string, ...replies: string[]) => {
+      mockLlmComplete.mockReset();
+      vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+      vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+      for (const reply of replies) mockLlmComplete.mockResolvedValueOnce(fromOld({ response: { reply } }));
+      return processMessage({ repos, customerPhone: phone, message });
+    };
+
+    it('a 4-year-old announced after "pareja" joins the group and pages the team', async () => {
+      const phone = '573009771101';
+      seedCouple(phone);
+      const result = await run(phone, 'Tenemos una niña de 4 años');
+      expect(repos.conversation.getByPhone(phone)?.collected_people).toBe(3);
+      expect(repos.conversation.getByPhone(phone)?.collected_children).toBe(1);
+      expect(result.shouldAlertOwner).toBe(true);
+      expect(result.ownerAlertType).toBe('child_under_minimum_age');
+      expect(result.reply).toContain('menor de 4 años');
+    });
+
+    it('a 7-year-old also joins the group, with no under-age alert', async () => {
+      const phone = '573009771102';
+      seedCouple(phone);
+      const result = await run(phone, 'Vamos con nuestro hijo de 7 años');
+      expect(repos.conversation.getByPhone(phone)?.collected_people).toBe(3);
+      expect(result.ownerAlertType).toBeUndefined();
+    });
+
+    it.each(([
+      ['somos 3 con la niña', 3],
+      ['¿y si llevamos al niño?', 2],
+      ['somos 3, uno es un niño de 6', 3],
+      // A mention is not a traveller: no paid spot is added.
+      ['Mi hija me recomendó el tour', 2],
+      ['Es un regalo para mi hija y su novio', 2],
+      ['la niña de la foto es muy linda', 2],
+      ['también viene mi hija', 3],
+    ] as const).map(([message, people], index) => [message, people, index] as const))('%s → %i people', async (message, people, index) => {
+      const phone = `57300977111${index}`;
+      repos.conversation.upsert(phone, { collected_people: index === 2 ? 3 : 2, collected_plan: 'core_2d1n_chivor', lead_score: 40 });
+      await run(phone, message, 'Listo. ¿Qué fecha les sirve?');
+      expect(repos.conversation.getByPhone(phone)?.collected_people).toBe(people);
+    });
+
+    it('the price turn quotes the child, and a "no paga" draft is retried then blocked', async () => {
+      const phone = '573009771120';
+      repos.conversation.upsert(phone, {
+        collected_people: 3, collected_children: 1, collected_child_ages_json: '[4]',
+        collected_plan: 'core_2d1n_chivor', lead_score: 40,
+      });
+      const free = 'Para 2 personas, CORE queda en $950.000 COP. La niña de 4 años no paga. ¿Les reviso cupo?';
+      const result = await run(phone, 'Pa ver a como', free, free);
+      const firstPrompt = mockLlmComplete.mock.calls[0]?.[0].systemPrompt ?? '';
+      const retryPrompt = mockLlmComplete.mock.calls[1]?.[0].systemPrompt ?? '';
+      expect(firstPrompt).toContain('MENOR DE LA EDAD RECOMENDADA');
+      expect(firstPrompt).toContain('3 personas');
+      expect(retryPrompt).toContain('CORRECCION PRECIO');
+      expect(result.reply).not.toContain('no paga');
+      expect(result.ownerAlertType).toBe('quote_mismatch_blocked');
+    });
+
+    it('a correct retry with the child in the total ships', async () => {
+      const phone = '573009771121';
+      repos.conversation.upsert(phone, {
+        collected_people: 3, collected_children: 1, collected_child_ages_json: '[4]',
+        collected_plan: 'core_2d1n_chivor', lead_score: 40,
+      });
+      const result = await run(phone, 'Pa ver a como',
+        'Para 2 personas, CORE queda en $950.000 COP. La niña no paga. ¿Les reviso cupo?',
+        'Para 3 personas, CORE queda en $1.425.000 COP. El equipo confirma si la niña de 4 años puede ir. ¿Les reviso cupo para el 9 de enero?');
+      expect(result.reply).toContain('$1.425.000');
+      expect(result.ownerAlertType).not.toBe('quote_mismatch_blocked');
+    });
+  });
+
+  // Live 2026-12-10 (lead ***1115): "Si porfa" to "¿Revisamos el cupo del 9 de enero?" with
+  // price, date and 4 people paged nobody because name and transport were unknown.
+  it('a yes to the bot\'s own availability offer pages the team without name or transport', async () => {
+    mockLlmComplete.mockReset();
+    vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+    vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+    const phone = '573009771130';
+    repos.conversation.upsert(phone, { collected_people: 4, collected_plan: 'prime_2d1n_chivor', price_given_at: new Date().toISOString(), lead_score: 70 });
+    repos.message.addMessage({ customer_phone: phone, direction: 'outbound', message_type: 'text', body: 'El total sería *$3.400.000 COP* para los cuatro. ¿Revisamos el cupo del 9 de enero?', created_at: new Date().toISOString() });
+    mockLlmComplete.mockResolvedValue(fromOld({ response: { reply: 'Perfecto, PRIME para 4 el sábado 9 de enero. Primero confirmo el cupo con el equipo; si hay cupo, el anticipo para reservar es del 25%. ¿Quieres que iniciemos la reserva?' } }));
+
+    const result = await processMessage({ repos, customerPhone: phone, message: 'Si porfa' });
+
+    expect(result.shouldAlertOwner).toBe(true);
+    expect(result.ownerAlertType).toBe('reservation_handoff');
+  });
+
+  describe('arrival night (catalog add-on on every Chivor plan)', () => {
+    const run = async (phone: string, message: string, reply = 'Listo. ¿Qué fecha les sirve?') => {
+      mockLlmComplete.mockReset();
+      vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+      vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+      mockLlmComplete.mockResolvedValue(fromOld({ response: { reply } }));
+      const result = await processMessage({ repos, customerPhone: phone, message });
+      return { result, prompt: mockLlmComplete.mock.calls[0]?.[0].systemPrompt ?? '' };
+    };
+    const seed = (phone: string, plan: string): void => {
+      repos.conversation.upsert(phone, { collected_people: 2, collected_plan: plan, price_given_at: new Date().toISOString(), lead_score: 60 });
+      repos.message.addMessage({ customer_phone: phone, direction: 'inbound', message_type: 'text', body: 'Somos 2, ¿cuánto vale?', created_at: new Date(Date.now() - 60_000).toISOString() });
+      repos.message.addMessage({ customer_phone: phone, direction: 'outbound', message_type: 'text', body: 'Para 2 personas el plan queda en su total. ¿Qué fecha les sirve?', created_at: new Date(Date.now() - 30_000).toISOString() });
+    };
+
+    it.each(['core_2d1n_chivor', 'basic_1d_chivor', 'prime_2d1n_chivor'].map((plan, index) => [plan, index] as const))(
+      'bus friction on %s offers it once, with its price for the group', async (plan, index) => {
+        const phone = `57300977114${index}`;
+        seed(phone, plan);
+        const { prompt } = await run(phone, 'Viajamos en flota, solo hay un bus diario que sale de Bogotá a las 8:30 am');
+        expect(prompt).toContain('NOCHE DE LLEGADA DISPONIBLE:');
+        expect(prompt).toContain('$180.000');
+        expect(prompt).toContain('nunca la llames "3D/2N"');
+
+        repos.message.addMessage({ customer_phone: phone, direction: 'outbound', message_type: 'text', body: 'Si prefieres no madrugar, está la noche de llegada por $180.000 para los dos.', created_at: new Date().toISOString() });
+        const again = await run(phone, '¿Y el bus de regreso a qué hora sale?');
+        expect(again.prompt).not.toContain('NOCHE DE LLEGADA DISPONIBLE:');
+      });
+
+    it('accepted: stored, and the prompt carries the separate line and the total with the night', async () => {
+      const phone = '573009771150';
+      seed(phone, 'core_2d1n_chivor');
+      await run(phone, 'Sí, agreguemos la noche de llegada');
+      expect(repos.conversation.getAcceptedAddonIds(phone)).toEqual(['arrival_night']);
+      const { prompt } = await run(phone, '¿Cuánto sería todo?');
+      expect(prompt).toContain('ADICIONALES ACEPTADOS');
+      expect(prompt).toContain('$180.000');
+      expect(prompt).toContain('$1.130.000');
+      expect(prompt).toContain('el anticipo se calcula solo sobre el plan');
+    });
+
+    it('a yes to the availability question asked next to the offer does not add it', async () => {
+      const phone = '573009771155';
+      seed(phone, 'core_2d1n_chivor');
+      repos.message.addMessage({ customer_phone: phone, direction: 'outbound', message_type: 'text', body: 'Para no madrugar está la noche de llegada con cena por $180.000 para los dos. ¿Les reviso cupo para el 9 de enero?', created_at: new Date().toISOString() });
+      const { prompt } = await run(phone, 'sí');
+      expect(repos.conversation.getAcceptedAddonIds(phone)).toEqual([]);
+      expect(prompt).not.toContain('ADICIONALES ACEPTADOS');
+    });
+
+    it('no offer on a price-objection turn, even with bus words', async () => {
+      const phone = '573009771156';
+      seed(phone, 'core_2d1n_chivor');
+      const { prompt } = await run(phone, 'Está muy caro, y además vamos en bus');
+      expect(prompt).not.toContain('NOCHE DE LLEGADA DISPONIBLE:');
+    });
+
+    it('only asking the price does not add it', async () => {
+      const phone = '573009771151';
+      seed(phone, 'core_2d1n_chivor');
+      await run(phone, '¿Cuánto vale la noche de llegada?');
+      expect(repos.conversation.getAcceptedAddonIds(phone)).toEqual([]);
+    });
+
+    it('a Coscuez plan says it does not apply, and "3 días 2 noches" on Chivor gets the arrival night', async () => {
+      const coscuez = '573009771152';
+      seed(coscuez, 'core_2d1n_coscuez');
+      const { prompt } = await run(coscuez, '¿Tienen noche de llegada para llegar la tarde anterior?');
+      expect(prompt).toContain('NOCHE DE LLEGADA NO APLICA:');
+      expect(prompt).not.toContain('NOCHE DE LLEGADA DISPONIBLE:');
+
+      const chivor = '573009771153';
+      seed(chivor, 'prime_2d1n_chivor');
+      const extra = await run(chivor, 'Ese plan de 3 días 2 noches como sería?');
+      expect(extra.prompt).toContain('NOCHE DE LLEGADA DISPONIBLE:');
+      expect(extra.prompt).toContain('pidió más noches');
+    });
+
+    it('never on the first reply', async () => {
+      const { prompt } = await run('573009771154', 'Hola, ¿cómo se llega en bus a Chivor?');
+      expect(prompt).not.toContain('NOCHE DE LLEGADA DISPONIBLE:');
+    });
+  });
+
   it('an explicit decline after a quote still soft-closes with the IG link', async () => {
     mockLlmComplete.mockReset();
     vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
@@ -2736,6 +2917,164 @@ describe('processMessage', () => {
     expect(result.usedAi).toBe(false);
     const conv = repos.conversation.getByPhone(phone) as { soft_closed_at: string | null };
     expect(conv.soft_closed_at).toBeTruthy();
+  });
+
+  it.each([
+    'La cabalgata no me interesa',
+    'no gracias, esa fecha no',
+    'el transporte no me interesa',
+    'I am not interested in the horseback riding',
+  ].map((message, index) => [message, index] as const))('a negative aimed at one feature or date is a preference, not a soft close: %s', async (message, index) => {
+    mockLlmComplete.mockReset();
+    vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+    vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+    const phone = `57300977100${index}`;
+    repos.conversation.upsert(phone, { collected_people: 2, price_given_at: new Date().toISOString(), lead_score: 70 });
+    const result = await processMessage({ repos, customerPhone: phone, message });
+    expect(result.reply ?? '').not.toContain('instagram.com');
+    expect(repos.conversation.getByPhone(phone)?.soft_closed_at).toBeNull();
+  });
+
+  it.each(['no me interesa', 'no gracias', 'no me interesa el tour', 'not interested'].map((message, index) => [message, index] as const))(
+    'a whole-offer decline still soft-closes: %s', async (message, index) => {
+      mockLlmComplete.mockReset();
+      vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+      vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+      const phone = `57300977101${index}`;
+      repos.conversation.upsert(phone, { collected_people: 2, price_given_at: new Date().toISOString(), lead_score: 35 });
+      const result = await processMessage({ repos, customerPhone: phone, message });
+      expect(result.reply).toContain('instagram.com');
+      expect(repos.conversation.getByPhone(phone)?.soft_closed_at).toBeTruthy();
+    });
+
+  it('a postponement after a quote is not a soft close', async () => {
+    mockLlmComplete.mockReset();
+    vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+    vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+    const phone = '573009771020';
+    repos.conversation.upsert(phone, { collected_people: 2, price_given_at: new Date().toISOString(), lead_score: 60 });
+    const result = await processMessage({ repos, customerPhone: phone, message: 'luego te escribo' });
+    expect(result.reply ?? '').not.toContain('instagram.com');
+    expect(repos.conversation.getByPhone(phone)?.soft_closed_at).toBeNull();
+  });
+
+  describe('in-chat consent ask after a post-quote postponement', () => {
+    const ask = 'Listo, revisalo con calma con tu pareja. ¿Te puedo escribir por aca mas adelante con novedades de tu salida?\n[[FOLLOWUP_CONSENT]]';
+    const run = async (phone: string, message: string, reply = ask) => {
+      mockLlmComplete.mockReset();
+      vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+      vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+      vi.spyOn(env, 'FOLLOWUP_CONSENT_ASK_ENABLED', 'get').mockReturnValue(true);
+      vi.spyOn(env, 'FOLLOWUP_DEV_ALLOWLIST_PHONES', 'get').mockReturnValue('');
+      mockLlmComplete.mockResolvedValue(fromOld({ response: { reply } }));
+      const result = await processMessage({ repos, customerPhone: phone, message });
+      const prompt = mockLlmComplete.mock.calls[0]?.[0].systemPrompt ?? '';
+      return { result, prompt };
+    };
+    const quoted = (phone: string): void => {
+      repos.conversation.upsert(phone, { collected_people: 2, collected_plan: 'core_2d1n_chivor', price_given_at: new Date().toISOString(), lead_score: 60 });
+    };
+
+    it.each(['lo reviso con mi pareja y te confirmo', 'te confirmo en la tarde', "I'll let you know tomorrow"].map((message, index) => [message, index] as const))(
+      'asks permission with the marker stripped: %s', async (message, index) => {
+        const phone = `57300977103${index}`;
+        quoted(phone);
+        const { result, prompt } = await run(phone, message);
+        expect(prompt).toContain('ESTADO DE TURNO: PERMISO-EN-CHAT');
+        expect(result.consentAskInChat).toBe(true);
+        expect(result.reply).not.toContain('[[FOLLOWUP_CONSENT]]');
+        expect(result.reply.trimEnd().endsWith('?')).toBe(true);
+        // State is written by the webhook after the send, never here.
+        expect(repos.followupSubscription.getByPhone(phone)).toBeNull();
+      });
+
+    it('no quote yet: normal sales reply, no ask', async () => {
+      const phone = '573009771040';
+      repos.conversation.upsert(phone, { collected_people: 2, lead_score: 40 });
+      const { result, prompt } = await run(phone, 'te confirmo en la tarde', 'Listo. ¿Qué fecha les queda mejor?');
+      expect(prompt).not.toContain('ESTADO DE TURNO: PERMISO-EN-CHAT');
+      expect(result.consentAskInChat).toBeFalsy();
+    });
+
+    it('once per consent session: a spent deferral budget gets no second in-chat ask', async () => {
+      const phone = '573009771041';
+      quoted(phone);
+      repos.followupSubscription.ensureExists(phone);
+      repos.followupSubscription.markAsked(phone, 'wamid.first');
+      repos.followupSubscription.deferPendingAskAfterCustomerInbound(phone);
+      const { prompt } = await run(phone, 'te confirmo en la tarde', 'Listo. ¿Les sirve que les mande fotos?');
+      expect(prompt).not.toContain('ESTADO DE TURNO: PERMISO-EN-CHAT');
+    });
+
+    it('never asks an active or declined subscription', async () => {
+      for (const [phone, decide] of [['573009771042', 'affirm'], ['573009771043', 'decline']] as const) {
+        quoted(phone);
+        repos.followupSubscription.ensureExists(phone);
+        repos.followupSubscription.markAsked(phone, `wamid.${phone}`);
+        if (decide === 'affirm') repos.followupSubscription.affirm(phone, 'wamid.in', 'customer_reply');
+        else repos.followupSubscription.decline(phone, 'wamid.in');
+        const { prompt } = await run(phone, 'te confirmo en la tarde', 'Listo. ¿Les sirve que les mande fotos?');
+        expect(prompt).not.toContain('ESTADO DE TURNO: PERMISO-EN-CHAT');
+      }
+    });
+
+    it('an invalid draft ships without the marker and records nothing', async () => {
+      const phone = '573009771044';
+      quoted(phone);
+      const { result } = await run(phone, 'te confirmo en la tarde', 'Quedan $1.240.000 COP. ¿Te puedo escribir mas adelante?\n[[FOLLOWUP_CONSENT]]');
+      expect(result.reply).not.toContain('[[FOLLOWUP_CONSENT]]');
+      expect(result.consentAskInChat).toBeFalsy();
+    });
+  });
+
+  it('a consent "sí, llámame" pages the team with call_requested and keeps the score frozen', async () => {
+    mockLlmComplete.mockReset();
+    vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+    vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+    const phone = '573009771050';
+    repos.conversation.upsert(phone, { collected_people: 2, collected_plan: 'core_2d1n_chivor', price_given_at: new Date().toISOString(), lead_score: 57 });
+    repos.followupSubscription.ensureExists(phone);
+    repos.followupSubscription.markAsked(phone, 'wamid.ask');
+    repos.followupSubscription.affirm(phone, 'wamid.yes', 'customer_reply');
+    mockLlmComplete.mockResolvedValue(fromOld({ response: { reply: '¡Gracias! Te aviso por acá con novedades. ¿Te queda alguna duda, por ejemplo cómo llegar o la seguridad de la zona?' } }));
+
+    const result = await processMessage({ repos, customerPhone: phone, message: 'sí, llámame', consentAcceptedThisTurn: true });
+
+    expect(result.shouldAlertOwner).toBe(true);
+    expect(result.ownerAlertType).toBe('call_requested');
+    expect(result.reply).not.toMatch(/n[uú]mero/i);
+    expect(repos.conversation.getLeadScore(phone)).toBe(57);
+  });
+
+  it.each(([
+    ['somos 4, ¿cuánto sería?', 4],
+    ['voy con mi esposa y mis 2 hijos, ¿cuánto sería?', 4],
+    ['mi pareja y yo con nuestros dos hijos, ¿cuánto sería?', 4],
+  ] as const).map(([message, people], index) => [message, people, index] as const))(
+    'a group correction replaces the stored group before the next quote: %s', async (message, people, index) => {
+      mockLlmComplete.mockReset();
+      vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+      vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+      const phone = `57300977106${index}`;
+      repos.conversation.upsert(phone, { collected_people: 2, collected_plan: 'core_2d1n_chivor', lead_score: 40 });
+      mockLlmComplete.mockResolvedValue(fromOld({ response: { reply: 'Listo. ¿Qué fecha les sirve?' } }));
+      await processMessage({ repos, customerPhone: phone, message });
+      const prompt = mockLlmComplete.mock.calls[0]?.[0].systemPrompt ?? '';
+      expect(repos.conversation.getByPhone(phone)?.collected_people).toBe(people);
+      expect(prompt).toContain(`${people} personas`);
+    });
+
+  it.each([[3, true], [8, false]] as const)('a child of %i pages the team only under the catalog minimum age', async (age, alerts) => {
+    mockLlmComplete.mockReset();
+    vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
+    vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
+    const phone = `5730097710${70 + age}`;
+    repos.conversation.upsert(phone, { collected_people: 3, lead_score: 40 });
+    const result = await processMessage({ repos, customerPhone: phone, message: `Vamos con un niño de ${age} años` });
+    expect(result.usedAi).toBe(false);
+    expect(result.reply).not.toMatch(/\$|COP/);
+    expect(result.shouldAlertOwner).toBe(alerts);
+    expect(result.ownerAlertType).toBe(alerts ? 'child_under_minimum_age' : undefined);
   });
 
   // The ad opener needs one destination on sale: with two, the destination question owns the
@@ -4851,6 +5190,9 @@ describe('processMessage — dynamic data guard', () => {
     setDynamicService(null);
     loadSkills();
     vi.restoreAllMocks();
+    // Vitest 4's restoreAllMocks no longer resets vi.fn() mocks: drop unconsumed
+    // once-values and calls so they cannot leak into the next test.
+    vi.resetAllMocks();
   });
 
   function minimalCatalogPayload() {

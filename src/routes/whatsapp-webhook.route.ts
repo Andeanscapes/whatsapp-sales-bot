@@ -7,7 +7,7 @@ import { env } from '../config/env.js';
 import { getSkills } from '../services/skill-loader.js';
 import { buildHandedOffReply, isConsentAskSuperseded, isOptOutMessage, processMessage } from '../services/response-engine.js';
 import { classifyPendingConsentReply, consentCycleKey } from '../services/followup-consent.js';
-import { sendText, sendImageUrl, downloadMedia, WhatsAppSendError, MAX_IMAGE_CAPTION_CHARS } from '../services/whatsapp-client.js';
+import { sendText, sendImageUrl, downloadMedia, WhatsAppSendError, MAX_IMAGE_CAPTION_CHARS, type TextSendResult } from '../services/whatsapp-client.js';
 import { isBusinessScopedUserId } from '../services/business-scoped-user-id.js';
 import { sendTelegramDocument } from '../services/telegram-document.js';
 import { canSendImage, galleryMediaId, galleryMediaIdFromUrl, markLlmGalleryShown, planCardSentRecently, releaseImageReservation, remainingGalleryImageBudget, reserveImageSend, reserveRequestedGalleryImageSend, selectPlanImage } from '../services/media-service.js';
@@ -20,6 +20,7 @@ import { scoreBridgeInbound } from '../services/bridge-lead-scoring.js';
 import { bridgeMessages } from '../services/bridge-messages.js';
 import { isPlanBrochureRequest, isSoftCloseMessage } from '../services/reply-guard.js';
 import { normalizePhone } from '../services/report-exclusions.js';
+import { stripInvisibleUnicode } from '../services/invisible-text.js';
 import { logger } from '../config/logger.js';
 import { logSystemError } from '../services/error-logger.js';
 import { recordAdReferral, type MetaAdReferral } from '../services/ad-referral.js';
@@ -62,6 +63,14 @@ export async function drainWebhookQueue(timeoutMs: number): Promise<number> {
 }
 
 type RequestWithRawBody = FastifyRequest & { rawBody?: Buffer };
+
+/**
+ * Reply-path sends must never fail on the id read: it only matters for an in-chat
+ * consent ask, and a missing id there records no consent state.
+ */
+function messageIdOf(result: TextSendResult | undefined): string | null {
+  return result?.whatsappMessageId ?? null;
+}
 
 function systemErrorRetry(repos: Repositories, phone: string): string {
   const lang = repos.conversation.getLanguage(phone) ?? 'es';
@@ -455,7 +464,9 @@ export function extractWebhookItems(body: unknown): WebhookExtraction {
           skipped.push({ level: 'message', reason: REACTION_SKIP_REASON, messageType: 'reaction' });
           continue;
         }
-        const extracted = toExtracted(message);
+        const raw = toExtracted(message);
+        // Inbound text reaches storage, the operator relay and the LLM without hidden characters.
+        const extracted = raw ? { ...raw, text: stripInvisibleUnicode(raw.text) } : null;
         if (extracted) messages.push(bsuid ? { ...extracted, bsuid } : extracted);
         else {
           skipped.push({ level: 'message', reason: 'unsupported_type', messageType: parsed.data.type });
@@ -747,19 +758,68 @@ export async function forwardPostHandoffMedia(repos: Repositories, msg: Extracte
  * - mode `human_pending` (close escalated; bot still replies until /chat)
  * Does not run for live `bridge_active` (handled by forwardBridgeMessage).
  */
+const RECEIPT_CAPTION = /\b(?:comprobante|soporte|pago|pagu|transfer|consign|abono|anticipo|receipt|payment|paid)/i;
+// Payment-method details only: "anticipo" appears in almost every close, so any photo after it
+// (an ID, a pet) would page the team.
+const PAYMENT_DATA_SENT = /\b(?:nequi|llave|bancolombia|daviplata|bre-?b|mercado ?pago|link de pago|payment link)\b/i;
+
+/**
+ * A photo after we sent payment data, or captioned as a payment, is probably a receipt.
+ * In bot mode it reached nobody: live 2026-12-11 a receipt for 9 de enero was only seen
+ * because an operator happened to be in the bridge.
+ */
+export function looksLikePaymentReceipt(repos: Repositories, msg: ExtractedMessage): boolean {
+  if (RECEIPT_CAPTION.test(msg.text ?? '')) return true;
+  return repos.message.getRecentMessages(msg.from, 12)
+    .some(entry => entry.role === 'assistant' && PAYMENT_DATA_SENT.test(entry.content));
+}
+
+async function alertPaymentReceipt(repos: Repositories, msg: ExtractedMessage): Promise<void> {
+  const conversation = repos.conversation.getByPhone(msg.from);
+  try {
+    await sendAlert({
+      customerPhone: msg.from,
+      score: repos.conversation.getLeadScore(msg.from),
+      intent: 'payment_receipt',
+      message: msg.text || '(imagen)',
+      name: String(conversation?.collected_name ?? 'unknown'),
+      date: String(conversation?.collected_date ?? 'unknown'),
+      people: String(conversation?.collected_people ?? 'unknown'),
+      transport: String(conversation?.collected_transport_need ?? 'unknown'),
+      reason: `Posible comprobante de pago. Revisa la imagen con /chat ${msg.from} y, si pagó, confirma con /booking ${msg.from} AAAA-MM-DD.`,
+    }, repos);
+  } catch (err) {
+    logSystemError('alert_send', 'error', err, { phone: msg.from, alertType: 'payment_receipt' });
+  }
+}
+
+/**
+ * Chat that should hear about this lead while the bot (or nobody) answers it: the
+ * assigned bridge line, else the chat that bridged it within `BRIDGE_NOTICE_WINDOW_HOURS`
+ * of closing. Before this, an owner who closed `/chat` never heard from the lead again.
+ */
+function leadNoticeChat(repos: Repositories, phone: string): string | null {
+  const assignment = repos.conversation.getAssignment(phone);
+  if (assignment && getLineById(assignment.assignedLineId)?.type === 'bridge') return assignment.assignedAgentChat;
+  const conversation = repos.conversation.getByPhone(phone);
+  const lastChat = conversation?.last_bridge_chat;
+  const closedAt = conversation?.last_bridge_closed_at ? Date.parse(conversation.last_bridge_closed_at) : Number.NaN;
+  if (!lastChat || Number.isNaN(closedAt) || env.BRIDGE_NOTICE_WINDOW_HOURS <= 0) return null;
+  if (Date.now() - closedAt >= env.BRIDGE_NOTICE_WINDOW_HOURS * 3_600_000) return null;
+  return isBridgeTelegramChat(lastChat) ? lastChat : null;
+}
+
 export async function notifyAssignedLineIfDormant(repos: Repositories, msg: ExtractedMessage): Promise<boolean> {
-  if (!hasRoutingConfig()) return false;
   if (repos.isPaused()) return false;
   if (repos.optOut.isOptedOut(msg.from)) return false;
   const mode = repos.conversation.getMode(msg.from);
-  if (mode !== 'bot' && mode !== 'human_pending') return false;
+  if (mode !== 'bot' && mode !== 'human_pending' && mode !== 'human_only') return false;
   if (repos.conversation.getHandedOffAt(msg.from)) return false;
 
-  const assignment = repos.conversation.getAssignment(msg.from);
-  if (!assignment) return false;
-
-  const line = getLineById(assignment.assignedLineId);
-  if (!line || line.type !== 'bridge') return false;
+  // A silenced (human_only) lead has no bot reply at all: someone must always hear it.
+  const chatId = leadNoticeChat(repos, msg.from)
+    ?? (mode === 'human_only' && env.TELEGRAM_CHAT_ID ? env.TELEGRAM_CHAT_ID : null);
+  if (!chatId) return false;
 
   // Text continues into processMessage, which owns inbound persistence.
   // Non-text never reaches the bot path, so store here once.
@@ -779,34 +839,34 @@ export async function notifyAssignedLineIfDormant(repos: Repositories, msg: Extr
     if (msg.type === 'image' && msg.media) {
       try {
         const media = await downloadMedia(msg.media.id);
-        await sendTelegramPhoto(assignment.assignedAgentChat, media.buffer, media.mimeType, bridgeMessages.dormantBridgeImageNotice(msg.from));
+        await sendTelegramPhoto(chatId, media.buffer, media.mimeType, bridgeMessages.dormantBridgeImageNotice(msg.from));
       } catch (err) {
-        logger.warn({ err, phone: msg.from, chatId: assignment.assignedAgentChat }, '[BRIDGE] dormant image download failed; sending text notice');
-        await sendTelegramMessage(assignment.assignedAgentChat, bridgeMessages.dormantBridgeImageNotice(msg.from));
+        logger.warn({ err, phone: msg.from, chatId: chatId }, '[BRIDGE] dormant image download failed; sending text notice');
+        await sendTelegramMessage(chatId, bridgeMessages.dormantBridgeImageNotice(msg.from));
       }
     } else if (msg.type === 'audio' && msg.media) {
       try {
         const media = await downloadMedia(msg.media.id);
-        await sendTelegramVoice(assignment.assignedAgentChat, media.buffer, media.mimeType);
-        await sendTelegramMessage(assignment.assignedAgentChat, bridgeMessages.dormantBridgeAudioNotice(msg.from));
+        await sendTelegramVoice(chatId, media.buffer, media.mimeType);
+        await sendTelegramMessage(chatId, bridgeMessages.dormantBridgeAudioNotice(msg.from));
       } catch (err) {
-        logger.warn({ err, phone: msg.from, chatId: assignment.assignedAgentChat }, '[BRIDGE] dormant audio download failed; sending text notice');
-        await sendTelegramMessage(assignment.assignedAgentChat, bridgeMessages.dormantBridgeAudioNotice(msg.from));
+        logger.warn({ err, phone: msg.from, chatId: chatId }, '[BRIDGE] dormant audio download failed; sending text notice');
+        await sendTelegramMessage(chatId, bridgeMessages.dormantBridgeAudioNotice(msg.from));
       }
     } else if (msg.type === 'video') {
-      await sendTelegramMessage(assignment.assignedAgentChat, bridgeMessages.dormantBridgeVideoNotice(msg.from));
+      await sendTelegramMessage(chatId, bridgeMessages.dormantBridgeVideoNotice(msg.from));
     } else if (msg.type === 'document' && msg.media) {
       await relayCustomerDocument(
         repos,
         msg,
-        assignment.assignedAgentChat,
+        chatId,
         bridgeMessages.newCustomerDocument(msg.from, msg.text),
         bridgeMessages.dormantBridgeDocumentNotice(msg.from),
       );
     } else if (msg.type !== 'text' && msg.text.trim().length === 0) {
-      await sendTelegramMessage(assignment.assignedAgentChat, bridgeMessages.dormantBridgeOtherMediaNotice(msg.from, msg.type));
+      await sendTelegramMessage(chatId, bridgeMessages.dormantBridgeOtherMediaNotice(msg.from, msg.type));
     } else {
-      await sendTelegramMessage(assignment.assignedAgentChat, bridgeMessages.dormantBridgeNotice(msg.from, msg.text));
+      await sendTelegramMessage(chatId, bridgeMessages.dormantBridgeNotice(msg.from, msg.text));
     }
   } catch {
     // best-effort; never short-circuit the bot
@@ -1029,6 +1089,9 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
               bridgeMessages.customerDocumentFailed(msg.from),
             );
           }
+          if (msg.type === 'image' && looksLikePaymentReceipt(repos, msg)) {
+            await alertPaymentReceipt(repos, msg);
+          }
           return;
         }
 
@@ -1154,6 +1217,8 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
 
         if (result.shouldSendReply) {
           let sent = false;
+          // Meta id of the message that carried the reply; only an in-chat consent ask needs it.
+          let replyMessageId: string | null = null;
 
           logger.info({ phone: msg.from, replyLen: result.reply.length, usedAi: result.usedAi, score: result.leadScore, alert: result.shouldAlertOwner, image: result.shouldSendImage, requestedPhotos: result.requestedGalleryImages?.length ?? 0 }, '[WEBHOOK] bot reply triggered');
 
@@ -1233,9 +1298,12 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                 for (const pending of claimedGallery.slice(index)) releaseImageReservation(repos, pending.reservationId);
                 break;
               }
-              await sendImageUrl(msg.from, claim.url, caption);
+              const galleryResult = await sendImageUrl(msg.from, claim.url, caption);
               galleryDeliveryStarted = true;
-              if (caption) sent = true;
+              if (caption) {
+                sent = true;
+                replyMessageId = messageIdOf(galleryResult);
+              }
               repos.message.addMessage({
                 customer_phone: msg.from,
                 direction: 'outbound',
@@ -1338,7 +1406,7 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                 } else if (isBridgeActive(repos, msg.from)) {
                   releaseImageReservation(repos, reservationId);
                 } else {
-                  await sendImageUrl(msg.from, replyImage.url, result.reply);
+                  replyMessageId = messageIdOf(await sendImageUrl(msg.from, replyImage.url, result.reply));
                   sent = true;
                   recordOutboundMedia(repos, {
                     phone: msg.from,
@@ -1369,7 +1437,7 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
               // Once a gallery photo may have shipped, the reply is part of that
               // atomic burst and cannot be cancelled by a newer inbound.
               if (galleryDeliveryStarted || await pacer.pace()) {
-                await sendText(msg.from, result.reply);
+                replyMessageId = messageIdOf(await sendText(msg.from, result.reply));
                 sent = true;
               }
             } catch (err) {
@@ -1378,6 +1446,9 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
           }
 
           if (sent) {
+            // An in-chat consent ask needs the sent id so the next inbound is classified
+            // against it; an unknown id (uncertain send) records no consent state.
+            const consentAskId = result.consentAskInChat && replyMessageId && !bridgeActiveAtDelivery ? replyMessageId : null;
             repos.runInTransaction(() => {
               repos.message.addMessage({
                 customer_phone: msg.from,
@@ -1385,7 +1456,12 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                 message_type: 'text',
                 body: result.reply,
                 created_at: new Date().toISOString(),
+                ...(consentAskId ? { whatsapp_message_id: consentAskId } : {}),
               });
+              if (consentAskId) {
+                repos.followupSubscription.ensureExists(msg.from);
+                repos.followupSubscription.markAsked(msg.from, consentAskId);
+              }
               if (result.outboundDateAction === 'asked') repos.conversation.setDateAsked(msg.from);
               if (result.outboundDateAction === 'options_offered') repos.conversation.setDateOptionsOffered(msg.from);
             });
@@ -1481,7 +1557,11 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
               ? `Pidió ${isPlanBrochureRequest(msg.text) ? 'brochure' : 'fotos'} — no se pudo enviar`
               : result.ownerAlertType === 'quote_mismatch_blocked'
                 ? 'Cotización bloqueada: la cifra del bot no coincide con el calculador. Revisa y cotiza a mano.'
-                : undefined;
+                : result.ownerAlertType === 'call_requested'
+                  ? 'Pidió que lo llamen. Ya tenemos su número.'
+                  : result.ownerAlertType === 'child_under_minimum_age'
+                    ? 'Viaja un menor de la edad recomendada: el equipo evalúa el caso. Paga cupo completo.'
+                    : undefined;
             const delivered = await sendAlert({
               customerPhone: msg.from,
               score: result.leadScore,

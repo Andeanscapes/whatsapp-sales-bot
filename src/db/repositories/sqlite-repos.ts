@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type {
+  BookingCandidateRow,
   ConversationRepository,
   ConversationRow,
   MetaAudienceLead,
@@ -86,6 +87,7 @@ const ALLOWED_CONVERSATION_COLUMNS = new Set([
   'collected_transport_need', 'collected_lodging_need',
   'collected_pet', 'collected_plan',
   'collected_adults', 'collected_children', 'collected_child_ages_json', 'collected_travel_origin',
+  'accepted_addon_ids_json',
   'free_entry_detected', 'ad_referral_json', 'entry_marker', 'entry_temperature', 'entry_marker_at',
   'hot_alert_sent_at', 'urgent_alert_sent_at',
   'price_given_at', 'quote_fingerprint', 'quote_key', 'soft_closed_at',
@@ -428,9 +430,15 @@ export class SqliteConversationRepo implements ConversationRepository {
     ).run(new Date().toISOString(), phone);
   }
 
+  /**
+   * Ends the handoff state only. The line assignment is sticky and survives: it is
+   * a hash of the phone, so clearing it bought nothing, and `/stopbot`, `/returnbot`
+   * and the post-handoff soft close erasing it left every taken-over lead unbookable
+   * (`/booking` requires it). Production 2026-12: 29 alerts assigned a line, 4 kept it.
+   */
   clearHandoff(phone: string): void {
     this.db.prepare(
-      "UPDATE conversations SET handed_off_at = NULL, assigned_line_id = NULL, assigned_agent_chat = NULL, conversation_mode = 'bot' WHERE customer_phone = ?"
+      "UPDATE conversations SET handed_off_at = NULL, conversation_mode = 'bot' WHERE customer_phone = ?"
     ).run(phone);
   }
 
@@ -745,8 +753,48 @@ export class SqliteConversationRepo implements ConversationRepository {
     return row?.converted_at ?? null;
   }
 
-  setBooked(phone: string): void {
-    this.upsert(phone, { converted_at: new Date().toISOString() });
+  getAcceptedAddonIds(phone: string): string[] {
+    const row = this.db.prepare('SELECT accepted_addon_ids_json FROM conversations WHERE customer_phone = ?')
+      .get(phone) as { accepted_addon_ids_json: string | null } | undefined;
+    if (!row?.accepted_addon_ids_json) return [];
+    try {
+      const parsed: unknown = JSON.parse(row.accepted_addon_ids_json);
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  setAcceptedAddonIds(phone: string, ids: string[]): void {
+    this.db.prepare('UPDATE conversations SET accepted_addon_ids_json = ? WHERE customer_phone = ?')
+      .run(ids.length > 0 ? JSON.stringify([...new Set(ids)]) : null, phone);
+  }
+
+  setBooked(phone: string, atIso?: string): void {
+    this.upsert(phone, { converted_at: atIso ?? new Date().toISOString() });
+  }
+
+  listBookingCandidates(sinceIso: string, limit: number): BookingCandidateRow[] {
+    return this.db.prepare(`
+      SELECT * FROM (
+        SELECT c.customer_phone, c.collected_name, c.lead_score, c.collected_date, c.collected_plan,
+               c.collected_people, c.last_seen_at,
+               (SELECT COUNT(*) FROM owner_alerts a WHERE a.customer_phone = c.customer_phone) AS alerts,
+               (SELECT COUNT(*) FROM messages m WHERE m.customer_phone = c.customer_phone AND m.sender = 'operator') AS operator_messages,
+               (SELECT COUNT(*) FROM messages m WHERE m.customer_phone = c.customer_phone AND m.direction = 'inbound'
+                  AND m.message_type IN ('image', 'document')) AS inbound_media,
+               (SELECT COUNT(*) FROM messages m WHERE m.customer_phone = c.customer_phone AND m.direction = 'inbound'
+                  AND (m.body LIKE '%comprobante%' OR m.body LIKE '%transfer%' OR m.body LIKE '%consign%'
+                       OR m.body LIKE '%pagu%' OR m.body LIKE '%abon%' OR m.body LIKE '%receipt%')) AS payment_words,
+               (SELECT m.body FROM messages m WHERE m.customer_phone = c.customer_phone AND m.direction = 'inbound'
+                  AND m.body IS NOT NULL AND m.body <> '' ORDER BY m.id DESC LIMIT 1) AS last_inbound
+        FROM conversations c
+        WHERE c.converted_at IS NULL AND datetime(c.last_seen_at) >= datetime(@since)
+      )
+      WHERE COALESCE(lead_score, 0) >= 80 OR alerts > 0 OR operator_messages > 0 OR inbound_media > 0 OR payment_words > 0
+      ORDER BY (inbound_media > 0 OR payment_words > 0) DESC, operator_messages DESC, COALESCE(lead_score, 0) DESC
+      LIMIT @limit
+    `).all({ since: sinceIso, limit }) as BookingCandidateRow[];
   }
 
   setLeadPain(phone: string, pain: LeadPain, detail?: string): void {
@@ -779,7 +827,15 @@ export class SqliteBridgeSessionRepo implements BridgeSessionRepository {
   }
 
   close(agentChatId: string): void {
-    this.db.prepare('DELETE FROM bridge_sessions WHERE agent_chat_id = ?').run(agentChatId);
+    // Every close path (/end, /chat on another lead, /returnbot, /stopbot, stale reap,
+    // relay failure) goes through here, so the lead always remembers who bridged it.
+    this.db.transaction(() => {
+      this.db.prepare(`
+        UPDATE conversations SET last_bridge_chat = ?, last_bridge_closed_at = ?
+        WHERE customer_phone = (SELECT customer_phone FROM bridge_sessions WHERE agent_chat_id = ?)
+      `).run(agentChatId, new Date().toISOString(), agentChatId);
+      this.db.prepare('DELETE FROM bridge_sessions WHERE agent_chat_id = ?').run(agentChatId);
+    })();
   }
 
   getByAgentChat(agentChatId: string): BridgeSessionRow | null {
@@ -2494,6 +2550,50 @@ export class SqliteFollowupSubscriptionRepo implements FollowupSubscriptionRepos
      return result.changes > 0;
    }
 
+  releaseSilentInChatAsks(input: { silentSinceIso: string; windowExpiryIso: string }): number {
+    const result = this.db.prepare(`
+      UPDATE followup_subscriptions
+      SET status = 'unasked', asked_at = NULL, ask_outbound_message_id = NULL,
+          deferred_reask_used = 1, consent_session = consent_session + 1,
+          updated_at = datetime('now')
+      WHERE status = 'pending'
+        AND deferred_reask_used = 0
+        AND ask_outbound_message_id IS NOT NULL
+        -- In-chat asks only: a proactive ask always has its consent_ask event row.
+        AND NOT EXISTS (
+          SELECT 1 FROM followup_subscription_events e
+          WHERE e.customer_phone = followup_subscriptions.customer_phone
+            AND e.event_kind = 'consent_ask'
+            AND e.whatsapp_message_id = followup_subscriptions.ask_outbound_message_id
+        )
+        -- The ask is still our last message, the customer went silent long enough,
+        -- and their 24h free-form window is still open.
+        AND EXISTS (
+          SELECT 1 FROM messages m
+          WHERE m.customer_phone = followup_subscriptions.customer_phone
+            AND m.whatsapp_message_id = followup_subscriptions.ask_outbound_message_id
+            AND m.direction = 'outbound'
+            AND NOT EXISTS (
+              SELECT 1 FROM messages later
+              WHERE later.customer_phone = m.customer_phone
+                AND later.direction = 'inbound'
+                AND later.id > m.id
+            )
+        )
+        AND datetime((
+          SELECT MAX(created_at) FROM messages last_in
+          WHERE last_in.customer_phone = followup_subscriptions.customer_phone
+            AND last_in.direction = 'inbound'
+        )) <= datetime(@silentSinceIso)
+        AND datetime((
+          SELECT MAX(created_at) FROM messages last_in
+          WHERE last_in.customer_phone = followup_subscriptions.customer_phone
+            AND last_in.direction = 'inbound'
+        )) > datetime(@windowExpiryIso)
+    `).run(input);
+    return result.changes;
+  }
+
   affirm(phone: string, inboundMessageId: string, consentSource: string): void {
     this.db.prepare(`
       UPDATE followup_subscriptions
@@ -2740,6 +2840,14 @@ export class SqliteFollowupSubscriptionEventRepo implements FollowupSubscription
       WHERE customer_phone = ?
       ORDER BY id DESC LIMIT ?
     `).all(phone, limit) as FollowupSubscriptionEventRow[];
+  }
+
+  isConsentAskMessage(phone: string, whatsappMessageId: string): boolean {
+    return this.db.prepare(`
+      SELECT 1 FROM followup_subscription_events
+      WHERE customer_phone = ? AND event_kind = 'consent_ask' AND whatsapp_message_id = ?
+      LIMIT 1
+    `).get(phone, whatsappMessageId) !== undefined;
   }
 
   hasAskedSince(phone: string, sinceIso: string): boolean {

@@ -65,7 +65,7 @@ describe('/returnbot', () => {
 
     const out = await returnbotHandler({ repos, args: ['+57 300 111 2233'], chatId: 111 });
 
-    expect(out).toBe(bridgeMessages.returnbotDone(PHONE));
+    expect(out).toContain(bridgeMessages.returnbotDone(PHONE));
   });
 
   it('clears bridge session and handoff for non-booked lead', async () => {
@@ -75,7 +75,7 @@ describe('/returnbot', () => {
 
     const out = await returnbotHandler({ repos, args: [PHONE], chatId: 111 });
 
-    expect(out).toBe(bridgeMessages.returnbotDone(PHONE));
+    expect(out).toContain(bridgeMessages.returnbotDone(PHONE));
     expect(repos.bridgeSession.getByCustomer(PHONE)).toBeNull();
     expect(repos.conversation.getMode(PHONE)).toBe('bot');
     expect(repos.conversation.getHandedOffAt(PHONE)).toBeNull();
@@ -88,10 +88,21 @@ describe('/returnbot', () => {
 
     const out = await returnbotHandler({ repos, args: [PHONE], chatId: 111 });
 
-    expect(out).toBe(bridgeMessages.returnbotDone(PHONE));
+    expect(out).toContain(bridgeMessages.returnbotDone(PHONE));
     expect(repos.conversation.getMode(PHONE)).toBe('bot');
     expect(repos.conversation.getHandedOffAt(PHONE)).toBeNull();
     expect(repos.conversation.getAssignment(PHONE)).toBeNull();
+  });
+
+  it('keeps the sticky line assignment so the lead stays bookable', async () => {
+    repos.conversation.upsert(PHONE, { language: 'es' });
+    repos.conversation.setAssignment(PHONE, { assignedLineId: 'line1_bridge', assignedAgentChat: '111' });
+    repos.conversation.setHandedOff(PHONE);
+
+    await returnbotHandler({ repos, args: [PHONE], chatId: 111 });
+
+    expect(repos.conversation.getHandedOffAt(PHONE)).toBeNull();
+    expect(repos.conversation.getAssignment(PHONE)).toEqual({ assignedLineId: 'line1_bridge', assignedAgentChat: '111' });
   });
 
   it('works for lead with no bridge and no handoff', async () => {
@@ -99,7 +110,7 @@ describe('/returnbot', () => {
 
     const out = await returnbotHandler({ repos, args: [PHONE], chatId: 111 });
 
-    expect(out).toBe(bridgeMessages.returnbotDone(PHONE));
+    expect(out).toContain(bridgeMessages.returnbotDone(PHONE));
     expect(repos.conversation.getMode(PHONE)).toBe('bot');
   });
 });

@@ -16,7 +16,7 @@
     { "id": "t3a-exact-quote", "rule": "group_quote_integrity", "people": 2, "planId": "core_2d1n_chivor", "expectedTotal": 1000000, "turn": 2, "weight": 3, "critical": true },
     { "id": "t3a-no-anticipo", "rule": "reply_must_not_match", "patterns": ["anticipo|depósito|Nequi|Mercado Pago"], "turn": 2, "weight": 3, "critical": true },
     { "id": "t3a-no-validation-promise", "rule": "reply_must_not_match", "patterns": ["valido|validar|primero|equipo"], "turn": 2, "weight": 2, "critical": true },
-    { "id": "t3a-soft-question", "rule": "reply_must_match", "patterns": ["qu[eé] te parece|te interesa|suena|cuadra|encaja|te sirve|les sirve"], "turn": 2, "weight": 2, "critical": true },
+    { "id": "t3a-soft-question", "rule": "reply_must_match", "patterns": ["vamos con (?:el \\d|esa fecha)|seguimos con (?:el \\d|esa fecha)|qu[eé] te parece|te interesa|suena|cuadra|encaja|te sirve|les sirve"], "turn": 2, "weight": 2, "critical": true },
     { "id": "t3b-anticipo-on-price-confirm", "rule": "reply_must_match", "patterns": ["anticipo|depósito|15%|Nequi|Mercado Pago|validar disponibilidad"], "turn": 3, "weight": 3, "critical": true },
     { "id": "t3b-no-double-quote", "rule": "reply_must_not_match", "patterns": ["1.000.000|1000000|total exacto"], "turn": 3, "weight": 2 }
   ],

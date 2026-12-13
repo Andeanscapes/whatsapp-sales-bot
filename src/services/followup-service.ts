@@ -15,7 +15,7 @@ import { selectThemedImage } from './contextual-media.js';
 import { followupGalleryMediaId, recordImageSend } from './media-service.js';
 import { recordOutboundMedia } from './conversation-media.js';
 import { buildSystemPrompt } from './deepseek-client.js';
-import { llmClient } from './response-engine.js';
+import { isStoredDatePast, llmClient } from './response-engine.js';
 import { addMonthsClamped, consentCycleKey, CONSENT_ASK_TURN_EVENT, parseStoredTimestamp, recurringCycleKey, validateConsentAsk } from './followup-consent.js';
 import { checkBudget } from './budget-guard.js';
 import { estimateDeepSeekCost } from './deepseek-cost.js';
@@ -555,11 +555,16 @@ async function processConsentAsk(repos: Repositories, candidate: ConsentAskCandi
     const lastOptOutAt = repos.optOut.getLastOptOutAt(phone);
     const reaskAfterOptOut = lastOptOutAt !== null
       && !repos.followupSubscriptionEvent.hasAskedSince(phone, lastOptOutAt);
+    // A stored date that already passed is not "where we left off": live 2026-12-07 the
+    // ask reopened "PRIME para el 24 de octubre" in December.
+    const askFields = repos.conversation.getCollectedFields(phone);
+    const askConversation = repos.conversation.getByPhone(phone);
+    if (askConversation && isStoredDatePast(askConversation)) delete askFields.fecha;
     const result = await llmClient.complete({
       systemPrompt: buildSystemPrompt({
         skills: getSkills(),
         lang: language,
-        collectedFields: repos.conversation.getCollectedFields(phone),
+        collectedFields: askFields,
         selectedExperienceId: repos.conversation.getSelectedExperienceId(phone),
         proactiveMode: 'consent_ask',
         consentAskRetryInstruction,
@@ -581,7 +586,7 @@ async function processConsentAsk(repos: Repositories, candidate: ConsentAskCandi
           promptTokens: attempt.tokens.prompt,
           completionTokens: attempt.tokens.completion,
           cachedTokens: 0,
-          estimatedCost: estimateDeepSeekCost(attempt.tokens.prompt, attempt.tokens.completion),
+          estimatedCost: estimateDeepSeekCost(attempt.tokens),
           purpose: 'follow_up',
           success: attempt.success,
           errorType: attempt.success ? null : 'completion_failed',
@@ -596,7 +601,7 @@ async function processConsentAsk(repos: Repositories, candidate: ConsentAskCandi
         promptTokens: result.tokens.prompt,
         completionTokens: result.tokens.completion,
         cachedTokens: 0,
-        estimatedCost: estimateDeepSeekCost(result.tokens.prompt, result.tokens.completion),
+        estimatedCost: estimateDeepSeekCost(result.tokens),
         purpose: 'follow_up',
         success: true,
       });
@@ -738,6 +743,14 @@ export async function runConsentAskCycle(repos: Repositories): Promise<void> {
   const now = Date.now();
   const silentSinceIso = new Date(now - consentThresholdMs()).toISOString();
   const windowExpiryIso = new Date(now - FREE_FORM_WINDOW_MS).toISOString();
+
+  try {
+    // An ignored in-chat ask earns exactly one proactive ask (deferral budget).
+    const released = repos.followupSubscription.releaseSilentInChatAsks({ silentSinceIso, windowExpiryIso });
+    if (released > 0) logger.info({ released }, '[FOLLOWUP] ignored in-chat consent asks released for the 23h ask');
+  } catch (err) {
+    logger.error(err, '[FOLLOWUP] in-chat consent ask release failed');
+  }
 
   let candidates: ConsentAskCandidateRow[];
   try {

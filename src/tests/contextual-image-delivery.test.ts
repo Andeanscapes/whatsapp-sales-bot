@@ -27,7 +27,7 @@ const REPLY = '¡Perfecto! ¿Qué buscan: la mina como protagonista, o algo más
 
 const { paceMock, sendTextMock, sendImageUrlMock, processMessageMock } = vi.hoisted(() => ({
   paceMock: vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)),
-  sendTextMock: vi.fn<(to: string, text: string) => Promise<void>>(() => Promise.resolve()),
+  sendTextMock: vi.fn<(to: string, text: string) => Promise<{ whatsappMessageId: string | null } | void>>(() => Promise.resolve()),
   // Mirrors the real signature: sendImageUrl returns the Meta message id. A
   // Promise<void> stub would hide a caller that reads .whatsappMessageId.
   sendImageUrlMock: vi.fn<(to: string, imageUrl: string, caption: string) => Promise<{ whatsappMessageId: string | null }>>(() => Promise.resolve({ whatsappMessageId: 'wamid.IMG' })),
@@ -370,6 +370,34 @@ describe('contextual image delivery', () => {
     // The plan card is not lost; it keeps its own feed caption.
     await vi.waitFor(() => expect(sendImageUrlMock).toHaveBeenCalledTimes(1));
     expect(sendImageUrlMock.mock.calls[0]?.[2]).not.toBe(longReply);
+  });
+
+  it('an in-chat consent ask is stored with its Meta id and marks the subscription pending', async () => {
+    const phone = '573001110040';
+    sendTextMock.mockResolvedValueOnce({ whatsappMessageId: 'wamid.ASK' });
+    processMessageMock.mockResolvedValue(baseResult({ consentAskInChat: true }));
+
+    await inbound(phone, 'wamid-ctx-40', 'lo reviso con mi pareja y te confirmo');
+
+    await vi.waitFor(() => expect(repos.followupSubscription.getByPhone(phone)?.status).toBe('pending'));
+    expect(repos.followupSubscription.getByPhone(phone)?.ask_outbound_message_id).toBe('wamid.ASK');
+    const row = db.prepare("SELECT body FROM messages WHERE whatsapp_message_id = 'wamid.ASK'").get() as { body: string } | undefined;
+    expect(row?.body).toBe(REPLY);
+  });
+
+  it('an in-chat consent ask with no Meta id records no consent state', async () => {
+    const phone = '573001110041';
+    sendTextMock.mockResolvedValueOnce({ whatsappMessageId: null });
+    processMessageMock.mockResolvedValue(baseResult({ consentAskInChat: true }));
+
+    await inbound(phone, 'wamid-ctx-41', 'te confirmo en la tarde');
+
+    await vi.waitFor(() => expect(sendTextMock).toHaveBeenCalledWith(phone, REPLY));
+    await vi.waitFor(() => {
+      const history = repos.message.getRecentMessages(phone, 10);
+      expect(history.some(m => m.role === 'assistant' && m.content === REPLY)).toBe(true);
+    });
+    expect(repos.followupSubscription.getByPhone(phone)).toBeNull();
   });
 
   // The 72h claim is per media id, so a repeat quote finds the card already sent.

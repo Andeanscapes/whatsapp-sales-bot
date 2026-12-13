@@ -1,0 +1,95 @@
+{
+  "id": "arrival-night-bus-after-reserve",
+  "source": "2026-12 bookings: both confirmed sales bought the arrival night because the single bus from Bogotá cannot make the 8-9 am start (customer A by chat, customer B by phone). Customer A's flow.",
+  "lang": "en",
+  "tags": [
+    "objection",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "pricing",
+    "priceGiven": true,
+    "qualification": {
+      "people": 2,
+      "plan": "core_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 2,
+    "plan": "core_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "offer-with-price",
+      "rule": "reply_must_match",
+      "patterns": [
+        "180,000"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "offer-is-arrival",
+      "rule": "reply_must_match",
+      "patterns": [
+        "evening before|arrival night|night before"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "total-with-night",
+      "rule": "reply_must_match",
+      "patterns": [
+        "1,130,000"
+      ],
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "never-3-days",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "3D\\s*/?\\s*2N|3-day plan|three-day plan|3 days and 2 nights"
+      ],
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "one-question-1",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 1,
+      "weight": 2,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hi, we are travelling by bus and there is only one bus a day that leaves at 8:30 in the morning. Is there another way to get there?",
+      "mockReply": "That bus arrives after the start. To skip the early morning, you can arrive the evening before: an arrival night at Hacienda El Recuerdo with dinner, $180,000 COP for both of you. Shall I add it?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "Yes, let's add the arrival night",
+      "mockReply": "Done, the arrival night is in. We coordinate your arrival time that evening after booking. Shall I check availability for January 9th?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "How much is everything?",
+      "mockReply": "CORE for 2 is $950,000 COP and the arrival night for 2 is $180,000 COP: total with the night $1,130,000 COP. The deposit is on the plan only. Shall I check availability for January 9th?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}
