@@ -886,6 +886,7 @@ export interface CustomerDataRepository {
     followupSubscriptionEvents: number;
     identityAliases: number;
     quarantinedItems: number;
+    metaConversionEvents: number;
   };
 }
 
@@ -1042,6 +1043,21 @@ export interface TranscriptRepository {
   getDayActivity(sinceIso: string, untilIso: string | null, excludedPhones?: string[]): DayActivityResult;
 }
 
+export type MetaConversionEventName = 'QualifiedLead' | 'Purchase';
+
+/** Ledger of conversion events reported to Meta: one per customer and event name. */
+export interface MetaConversionEventRepository {
+  /**
+   * Claims the customer's event and returns a random event id to send, or null when it
+   * was already sent, is in flight, or was skipped. A failed send can be claimed again.
+   */
+  claim(phone: string, eventName: MetaConversionEventName, valueCop: number | null): string | null;
+  markSent(eventId: string): void;
+  markFailed(eventId: string, error: string): void;
+  /** Records why an event was not sent (e.g. no campaign click id); never overwrites a sent row. */
+  recordSkipped(phone: string, eventName: MetaConversionEventName, reason: string): void;
+}
+
 export interface Repositories {
   followupConsent: FollowupConsentRepository;
   followupConsentGrant: FollowupConsentGrantRepository;
@@ -1065,6 +1081,7 @@ export interface Repositories {
   webhookQuarantine: WebhookQuarantineRepository;
   customerData: CustomerDataRepository;
   transcripts: TranscriptRepository;
+  metaConversionEvents: MetaConversionEventRepository;
   runInTransaction(operation: () => void): void;
   isPaused(): boolean;
   setPaused(paused: boolean): void;

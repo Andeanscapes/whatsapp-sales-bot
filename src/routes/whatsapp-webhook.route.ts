@@ -21,6 +21,7 @@ import { bridgeMessages } from '../services/bridge-messages.js';
 import { isPlanBrochureRequest, isSoftCloseMessage } from '../services/reply-guard.js';
 import { normalizePhone } from '../services/report-exclusions.js';
 import { stripInvisibleUnicode } from '../services/invisible-text.js';
+import { isCommercialQualifiedLead, reportQualifiedLead } from '../services/meta-conversions.js';
 import { logger } from '../config/logger.js';
 import { logSystemError } from '../services/error-logger.js';
 import { recordAdReferral, type MetaAdReferral } from '../services/ad-referral.js';
@@ -1589,6 +1590,10 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
             }
           } catch (err) {
             logSystemError('alert_send', 'error', err, { phone: msg.from, alertType: result.ownerAlertType });
+          }
+          // Commercial handoffs only: tells Meta this ad click became a qualified lead.
+          if (isCommercialQualifiedLead(result.ownerAlertType, result.leadScore)) {
+            void reportQualifiedLead(repos, msg.from);
           }
         }
       } catch (err) {
