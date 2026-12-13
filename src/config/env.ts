@@ -240,7 +240,21 @@ export const envSchema = z.object({
    * the bot replies. 0 disables. Notice only: never silences the bot.
    */
   BRIDGE_NOTICE_WINDOW_HOURS: z.coerce.number().int().nonnegative().catch(48),
+  /**
+   * Conversions API for Business Messaging: QualifiedLead on a commercial handoff and
+   * Purchase on /booking, for campaign leads only (stored ctwa_clid). Off by default.
+   * The token needs `whatsapp_business_manage_events`; the dataset is the WABA's.
+   * META_CAPI_TEST_EVENT_CODE sends to Events Manager "Test events" only.
+   */
+  META_CAPI_ENABLED: boolSchema.default(false),
+  META_CAPI_ACCESS_TOKEN: z.string().default(''),
+  META_CAPI_DATASET_ID: z.string().default(''),
+  META_CAPI_TEST_EVENT_CODE: z.string().default(''),
 }).superRefine((value, ctx) => {
+  // An enabled sender with no credentials would fail every event silently.
+  if (value.META_CAPI_ENABLED && (value.META_CAPI_ACCESS_TOKEN.trim() === '' || value.META_CAPI_DATASET_ID.trim() === '')) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'META_CAPI_ACCESS_TOKEN and META_CAPI_DATASET_ID are required when META_CAPI_ENABLED=true', path: ['META_CAPI_ENABLED'] });
+  }
   // An empty or inverted window silently stops every template; refuse it in any env.
   if (value.FOLLOWUP_TEMPLATE_SEND_START_HOUR_BOGOTA >= value.FOLLOWUP_TEMPLATE_SEND_END_HOUR_BOGOTA) {
     ctx.addIssue({

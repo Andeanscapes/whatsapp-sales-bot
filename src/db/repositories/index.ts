@@ -23,6 +23,7 @@ import {
   SqliteFollowupSubscriptionRepo,
   SqliteFollowupEventRepo,
   SqliteFollowupSubscriptionEventRepo,
+  SqliteMetaConversionEventRepo,
 } from './sqlite-repos.js';
 
 export function createRepositories(db: Database.Database): Repositories {
@@ -55,6 +56,7 @@ export function createRepositories(db: Database.Database): Repositories {
     webhookQuarantine: new SqliteWebhookQuarantineRepo(db),
     customerData: new SqliteCustomerDataRepo(db),
     transcripts: new SqliteTranscriptRepo(db),
+    metaConversionEvents: new SqliteMetaConversionEventRepo(db),
     runInTransaction(operation: () => void): void {
       db.transaction(operation)();
     },
