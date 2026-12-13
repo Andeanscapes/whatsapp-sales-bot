@@ -163,11 +163,32 @@
               "category": "optional",
               "quoteMode": "included_in_total",
               "role": "transport"
+            },
+            "arrival_night": {
+              "label": "Noche de llegada: llegas la tarde anterior a la Hacienda El Recuerdo, con la cena incluida",
+              "pricing": {
+                "individual": 110000,
+                "couple": 180000,
+                "calculation": "couple_plus_each_extra"
+              },
+              "depositApplies": false,
+              "selectionAliases": [
+                "noche de llegada",
+                "llegar la tarde anterior",
+                "llegar el dia antes",
+                "noche adicional",
+                "noche antes",
+                "arrival night",
+                "night before",
+                "arrive the evening before"
+              ],
+              "category": "optional",
+              "quoteMode": "separate"
             }
           },
           "rules": [
             "Usa solo el precio del plan elegido. Apicultura/ganaderia disponible en CORE y PRIME como addon opcional. Traductor con costo extra (consultar). Nunca inventes descuentos ni precios fuera del catalogo.",
-            "Cada adulto o nino que participa en el plan cuenta como un cupo completo para calcular el precio. No hay tarifa infantil ni descuento por edad publicado; aplica la formula del grupo total.",
+            "Cada adulto o nino que participa en el plan cuenta como un cupo completo para calcular el precio, sin importar la edad. No hay tarifa infantil, descuento ni gratuidad por edad; aplica la formula del grupo total incluyendo a los ninos.",
             "Transporte privado 4x4 puerta a puerta desde Bogotá: el mismo valor cubre hasta 4 personas. Incluye recogida en casa u hotel, ida y regreso Bogotá-Chivor-Bogotá; aproximadamente 5-6 horas por trayecto. Conviene más a grupos que comparten el valor; para una persona sola puede resultar costosa. Súmalo al plan base solo si lo piden. Para 5 o más personas se requieren vehículos adicionales: no inventes ese costo, el equipo lo confirma.",
             "Carro propio o moto: normalmente la alternativa más conveniente. Carro no 4x4 debe llegar por Chivor pueblo y usar transporte local 4x4 hacia la mina; la ruta por Ubalá solo aplica para moto o carro 4x4.",
             "Bus público: alternativa más económica desde Bogotá, Tunja u otra ciudad. NO sumar al plan; el cliente lo compra por su cuenta. Orientar y validar horarios para llegar a Chivor.",
@@ -702,7 +723,9 @@
                 "maxQuotedPeople": 10
               },
               "clarifications": [],
-              "addons": [],
+              "addons": [
+                "arrival_night"
+              ],
               "media": {
                 "planImages": [
                   {
@@ -761,7 +784,8 @@
               "clarifications": [],
               "addons": [
                 "apiary_cattle",
-                "horseback_riding"
+                "horseback_riding",
+                "arrival_night"
               ],
               "media": {
                 "planImages": [
@@ -810,7 +834,9 @@
               "selectionAliases": [
                 "core",
                 "esencial",
-                "essential"
+                "essential",
+                "solo una mina",
+                "una sola mina"
               ],
               "includedAddonIds": [],
               "reels": [
@@ -829,7 +855,8 @@
               },
               "clarifications": [],
               "addons": [
-                "apiary_cattle"
+                "apiary_cattle",
+                "arrival_night"
               ],
               "media": {
                 "planImages": [
@@ -886,6 +913,10 @@
                 "mas completa",
                 "premium",
                 "la de dos minas",
+                "las dos minas",
+                "las 2 minas",
+                "vivir las 2",
+                "vivir las dos",
                 "la de cabalgata",
                 "mas completo",
                 "most complete"
@@ -1063,7 +1094,8 @@
               "El encuentro es en el centro del pueblo de Chivor; punto exacto y pin requieren confirmacion. No asignar automaticamente parque central. Coordinar parqueadero sin inventar precio ni inclusion.",
               "Despues del cruce en ferry de Macanal, el tiempo aproximado hacia Chivor es 40 minutos. El horario publicado 06:00-17:20 de lunes a domingo es de referencia y requiere confirmacion; bordear la represa es otra opcion con ruta y tiempo por confirmar.",
               "Confirmar horario y punto de salida del bus de regreso antes de comprar. No hay telefono, horario de regreso ni terminal en Tunja publicados para el bot; el equipo o la empresa los confirma.",
-              "Validar antes de viajar: punto de encuentro, inicio segun plan y margen de salida, ferry o represa, vehiculo y parqueadero, regreso del bus y condiciones operativas. No garantizar seguridad absoluta ni afirmar una verificacion de hoy sin confirmacion."
+              "Validar antes de viajar: punto de encuentro, inicio segun plan y margen de salida, ferry o represa, vehiculo y parqueadero, regreso del bus y condiciones operativas. No garantizar seguridad absoluta ni afirmar una verificacion de hoy sin confirmacion.",
+              "El bus publico desde Bogota no alcanza el inicio de las 8-9 am del sabado: quien viaja en bus puede tomar la noche de llegada (llegar la tarde anterior). La hora de llegada de la tarde anterior se coordina despues de reservar; el punto de llegada es el mismo del plan."
             ]
           },
           "shortDescription": "Aventura Minera en Hacienda El Recuerdo, Chivor (Boyaca), en el Valle de Tenza: un paisaje magico rodeado de agua. Experiencia inmersiva de aventura real — no es un plan turistico convencional. Mina con lodo y agua, actividades rurales, comunidad local. Pet-friendly: en Chivor los perros pueden entrar a la mina con el grupo.",
@@ -1226,7 +1258,7 @@
           "rules": [
             "Usa solo el plan de Coscuez elegido. No mezcles inclusiones, rutas, alojamiento, fotos o extras de Chivor.",
             "Usa la misma regla de calculo del motor que Chivor. No crear una formula nueva; sin el calculador o un QUOTE LOCK, el equipo confirma la cotizacion.",
-            "Cada adulto o nino que participa cuenta como un cupo completo. No hay descuento infantil publicado. Edad minima: 5 anios.",
+            "Cada adulto o nino que participa cuenta como un cupo completo, sin importar la edad. No hay descuento ni gratuidad infantil. Edad recomendada: 5 anios o mas; con 4 anios o menos el equipo evalua el caso y el nino igual paga cupo completo.",
             "Si RUNTIME incluye QUOTE LOCK, copia unicamente ese total exacto. Nunca reconstruyas el total desde los precios visibles.",
             "El anticipo es 50% y el saldo 50% en los tres planes de Coscuez. No solicitar pago antes de validar disponibilidad. Confirmacion sujeta a validacion del equipo.",
             "Transporte desde Bogota no esta incluido en la tarifa base. Agrega $1.700.000 COP para hasta 4 personas solo si lo solicitan. Para mas personas, valida el costo con el equipo.",
@@ -1927,7 +1959,7 @@
       "name": "Emerald Mining Tour",
       "agePolicy": {
         "minimumAge": 5,
-        "notes": "Edad minima 5 anios. No recomendado para ninos menores."
+        "notes": "Edad recomendada: 5 anios o mas. Con 4 anios o menos el equipo evalua cada caso antes de confirmar. Todo nino que viaja paga cupo completo, tambien un nino de 4 anios o menos aprobado por el equipo: no hay tarifa infantil, descuento ni gratuidad por edad."
       },
       "petPolicy": {
         "allowed": true,

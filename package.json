@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24.18.0 <25"
+    "node": ">=24.24.0 <25"
   },
   "scripts": {
     "build": "rm -rf dist && tsc && cp -r src/data dist/data && cp scripts/bot-dynamic.ci.json dist/data/bot-dynamic.ci.json && mkdir -p dist/db dist/prompts && cp src/db/schema.sql dist/db/schema.sql && cp src/prompts/lead-analyzer.prompt.md dist/prompts/lead-analyzer.prompt.md && cp src/prompts/seller-personality.skill.md dist/prompts/seller-personality.skill.md && cp src/prompts/entry-strategy.skill.md dist/prompts/entry-strategy.skill.md && cp src/prompts/cold-info-handler.skill.md dist/prompts/cold-info-handler.skill.md && cp src/prompts/whatsapp-sales.skill.md dist/prompts/whatsapp-sales.skill.md && cp src/prompts/andean-scapes.skill.md dist/prompts/andean-scapes.skill.md && cp src/prompts/dynamic-context.template.md dist/prompts/dynamic-context.template.md",
@@ -55,29 +55,29 @@
     "measure:consent": "AI_ENABLED=true tsx src/scripts/measure-consent-compliance.ts"
   },
   "dependencies": {
-    "@fastify/rate-limit": "^11.0.0",
+    "@fastify/rate-limit": "^11.3.0",
     "better-sqlite3": "^11.0.0",
     "dotenv": "^16.4.0",
-    "fastify": "^5.0.0",
+    "fastify": "^5.12.9",
     "pino": "^9.0.0",
-    "zod": "^3.23.0"
+    "zod": "^4.6.7"
   },
   "overrides": {
     "esbuild": "0.28.1"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.4",
+    "@eslint/js": "^9.39.5",
     "@secretlint/secretlint-rule-preset-recommend": "^9.0.0",
     "@types/better-sqlite3": "^7.6.0",
-    "@types/node": "^24.13.3",
-    "dotenv-cli": "^11.0.0",
-    "eslint": "^9.39.4",
+    "@types/node": "^24.19.5",
+    "dotenv-cli": "^11.1.0",
+    "eslint": "^9.39.5",
     "secretlint": "^9.0.0",
-    "sharp": "^0.35.5",
-    "tsx": "^4.0.0",
+    "sharp": "^0.35.6",
+    "tsx": "^4.23.16",
     "typescript": "^5.5.0",
-    "typescript-eslint": "^8.59.2",
-    "vitest": "^3.2.6",
-    "wrangler": "^4.151.1"
+    "typescript-eslint": "^8.75.0",
+    "vitest": "~4.1.12",
+    "wrangler": "^4.173.1"
   }
 }

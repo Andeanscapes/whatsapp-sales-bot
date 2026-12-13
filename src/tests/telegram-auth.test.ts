@@ -438,4 +438,19 @@ describe('telegram bridge image relay', () => {
       }
     }
   });
+
+  it('/help text has no unpaired Telegram Markdown entity characters', async () => {
+    // /help is sent with parse_mode Markdown; a lone `_`, `*` or backtick makes
+    // Telegram reject the whole message (400) and /help answers nothing. The 2.7.0
+    // regression was the `/errors` description "(system_errors)".
+    const { getAllCommands } = await import('../commands/index.js');
+
+    const allCommands = getAllCommands();
+    expect(allCommands.length).toBeGreaterThan(20);
+    for (const cmd of allCommands) {
+      for (const field of [cmd.name, cmd.usage ?? '', cmd.description]) {
+        expect(field, `Command "${cmd.name}" breaks /help Markdown: ${field}`).not.toMatch(/[_*`]/);
+      }
+    }
+  });
 });

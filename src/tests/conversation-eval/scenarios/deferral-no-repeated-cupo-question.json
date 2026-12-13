@@ -1,0 +1,86 @@
+{
+  "id": "deferral-no-repeated-cupo-question",
+  "source": "2026-12-12 export (lead ***1163): after a quote the customer said 'Revisó fecha y te busco de nuevo' twice and the bot repeated '¿Te reviso el cupo del 16?' both times.",
+  "lang": "es",
+  "tags": [
+    "objection",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "pricing",
+    "priceGiven": true,
+    "qualification": {
+      "people": 3,
+      "plan": "core_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 3,
+    "plan": "core_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "no-cupo-push-1",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "(?:reviso|revisamos|valido|validamos) (?:el )?cupo"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "no-cupo-push-2",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "(?:reviso|revisamos|valido|validamos) (?:el )?cupo"
+      ],
+      "turn": 2,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "no-price-repeat",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "\\$\\s?\\d|COP"
+      ],
+      "turn": 1,
+      "weight": 2
+    },
+    {
+      "id": "one-question-1",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 1,
+      "weight": 2,
+      "critical": true
+    },
+    {
+      "id": "one-question-2",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 2,
+      "weight": 2,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "Reviso fecha y te busco de nuevo",
+      "mockReply": "Con calma, revisa la fecha que mejor les quede. ¿Te puedo escribir por acá más adelante con novedades de tu salida?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "Reviso fecha y te busco de nuevo",
+      "mockReply": "Perfecto, quedo atenta a lo que decidan.",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

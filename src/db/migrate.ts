@@ -63,11 +63,17 @@ export function migrate(db: Database.Database): void {
   addColumnIfMissing(db, 'conversations', 'collected_children', 'INTEGER');
   addColumnIfMissing(db, 'conversations', 'collected_child_ages_json', 'TEXT');
   addColumnIfMissing(db, 'conversations', 'collected_travel_origin', 'TEXT');
+  // Add-ons the customer accepted ("noche de llegada"): they enter QUOTE LOCK as a separate line.
+  addColumnIfMissing(db, 'conversations', 'accepted_addon_ids_json', 'TEXT');
   addColumnIfMissing(db, 'conversations', 'collected_date_canon_year', 'INTEGER');
   addColumnIfMissing(db, 'conversations', 'collected_date_canon_month', 'INTEGER');
   addColumnIfMissing(db, 'conversations', 'collected_date_canon_day', 'INTEGER');
   addColumnIfMissing(db, 'conversations', 'collected_date_window', 'TEXT');
   addColumnIfMissing(db, 'conversations', 'date_status', "TEXT NOT NULL DEFAULT 'unasked'");
+  // Who bridged this lead last and when it closed: notices keep reaching that chat for a
+  // while after /end, /chat on another lead or /returnbot (bridge_sessions rows are deleted).
+  addColumnIfMissing(db, 'conversations', 'last_bridge_chat', 'TEXT');
+  addColumnIfMissing(db, 'conversations', 'last_bridge_closed_at', 'TEXT');
   // `opt_out_at` predates schema.sql in some very old DBs; ensure it before the
   // backfill reads it (same ensure-then-backfill pattern as date_status below).
    addColumnIfMissing(db, 'conversations', 'opt_out_at', 'TEXT');

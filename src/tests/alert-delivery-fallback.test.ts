@@ -273,3 +273,35 @@ describe('sendAlert — superseded payment', () => {
     expect(mockSendTelegram).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('sendAlert — daily dedupe restarts after a bridge', () => {
+  const hot = { customerPhone: PHONE, score: 90, intent: 'lead', message: 'quiero reservar' };
+
+  it('a lead alerted, bridged and hot again pages again; without a bridge it stays deduped', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const at = (hour: number): void => { vi.setSystemTime(new Date(`2026-12-13T${String(hour).padStart(2, '0')}:00:00Z`)); };
+    try {
+      at(10);
+      repos.conversation.upsert(PHONE, { language: 'es' });
+      repos.conversation.setAssignment(PHONE, { assignedLineId: 'line1_bridge', assignedAgentChat: '111' });
+      await sendAlert(hot, repos);
+      at(11);
+      await sendAlert(hot, repos);
+      expect(mockSendTelegram).toHaveBeenCalledTimes(1);
+
+      at(12);
+      repos.bridgeSession.open('111', PHONE);
+      at(13);
+      repos.bridgeSession.close('111');
+      at(14);
+      await sendAlert(hot, repos);
+      expect(mockSendTelegram).toHaveBeenCalledTimes(2);
+
+      at(15);
+      await sendAlert(hot, repos);
+      expect(mockSendTelegram).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

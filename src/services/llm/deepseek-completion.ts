@@ -11,6 +11,7 @@ import { reportDeepSeekFailure, reportDeepSeekSuccess } from '../whatsapp-operat
  */
 
 const deepSeekApiResponseSchema = z.object({
+  model: z.string().optional().catch(undefined),
   choices: z.array(z.object({
     finish_reason: z.string().optional().catch(undefined),
     message: z.object({
@@ -43,8 +44,17 @@ export interface DeepSeekCompletionResult {
   finishReason: string | undefined;
   promptTokens: number;
   completionTokens: number;
-  // Provider prompt-cache hits (observability only; cost is still estimated at the full input price).
+  // Provider prompt-cache hits; priced at the cache-hit rate by `estimateDeepSeekCost`.
   cachedPromptTokens?: number;
+}
+
+// A floating model name (`deepseek-flash`) can change weights with no API change
+// (2026-10-17). Log the served version once per change so an eval drift is traceable.
+let lastServedModel: string | undefined;
+function logServedModelChange(served: string | undefined): void {
+  if (!served || served === lastServedModel) return;
+  lastServedModel = served;
+  logger.info({ requested: env.DEEPSEEK_MODEL, served }, '[LLM] model served');
 }
 
 /**
@@ -84,6 +94,7 @@ export async function requestDeepSeekCompletion(input: DeepSeekCompletionInput):
       return null;
     }
 
+    logServedModelChange(parsed.data.model);
     const choice = parsed.data.choices[0];
     const content = choice?.message?.content?.trim();
     const promptTokens = parsed.data.usage?.prompt_tokens ?? 0;

@@ -11,6 +11,8 @@ export const AVAILABILITY_NOT_AVAILABLE = 'AVAILABILITY_NOT_AVAILABLE';
 // (next to the transform that produces the items) so a rename is a single edit.
 export const ADDON_ID_PRIVATE_TRANSPORT = 'private_transport';
 export const ADDON_ID_APIARY_CATTLE = 'apiary_cattle';
+/** "Noche de llegada": arrive the evening before. Plans opt in through catalog `plans.<id>.addons`. */
+export const ADDON_ID_ARRIVAL_NIGHT = 'arrival_night';
 
 export function todayInTimeZone(timeZone = 'America/Bogota'): string {
   const parts = new Intl.DateTimeFormat('en', {
@@ -59,6 +61,9 @@ export type InternalPricingItem = {
   category?: 'optional' | 'included' | 'team_confirmation';
   quoteMode?: 'separate' | 'included_in_total' | 'team_confirmation';
   role?: 'activity' | 'transport';
+  addonPricing?: { individual: number; couple: number; calculation: 'couple_plus_each_extra' } | null;
+  depositApplies?: boolean;
+  selectionAliases?: string[];
 };
 
 /**
@@ -209,6 +214,8 @@ export interface InternalUnavailableSite {
 export interface InternalExperienceData {
   siteSelection?: DynamicData['experiences'][string]['siteSelection'];
   sharedFacts?: DynamicData['experiences'][string]['sharedFacts'];
+  callbackOffer?: DynamicData['experiences'][string]['callbackOffer'];
+  closingIncentive?: DynamicData['experiences'][string]['closingIncentive'];
   cultureReels?: InternalVideoLink[];
   unavailableSites?: InternalUnavailableSite[];
   status?: 'active' | 'inactive';
@@ -588,6 +595,9 @@ export function transformDynamicData(data: DynamicData): InternalDynamicData {
             category: addon.category,
             quoteMode: addon.quoteMode,
             role: addon.role,
+            addonPricing: addon.pricing ?? null,
+            depositApplies: addon.depositApplies,
+            selectionAliases: addon.selectionAliases,
           });
         }
       }
@@ -662,6 +672,8 @@ export function transformDynamicData(data: DynamicData): InternalDynamicData {
     experiences[expId] = {
       siteSelection: dynExp.siteSelection,
       sharedFacts: dynExp.sharedFacts,
+      callbackOffer: dynExp.callbackOffer,
+      closingIncentive: dynExp.closingIncentive,
       cultureReels: dynExp.cultureReels,
       ...(unavailableSites.length > 0 ? { unavailableSites } : {}),
       status: dynExp.status,

@@ -570,6 +570,25 @@ describe('validateConsentAsk', () => {
   });
 
   it.each([
+    'El 9 de enero quedó en validación con el equipo. ¿Te puedo escribir más adelante por aquí?',
+    'Estamos validando el cupo para tu fecha. ¿Te puedo escribir más adelante por aquí?',
+    'Ya está apartado tu cupo. ¿Te puedo escribir más adelante por aquí?',
+    'Your date is being confirmed by the team. Can I message you later about it?',
+    "We're holding your spot for now. Can I message you later about it?",
+  ])('rejects a draft that claims a team action in progress: %s', draft => {
+    expect(validateConsentAsk(`${draft} ${CONSENT_ASK_MARKER}`).reason).toBe('in_progress_claim');
+  });
+
+  it.each([
+    'El equipo confirma el cupo cuando elijas fecha. ¿Te puedo escribir más adelante por aquí?',
+    'La reserva queda en firme con el anticipo. ¿Te puedo escribir más adelante por aquí?',
+    'Esta en temporada alta y se llena rápido. ¿Te puedo escribir más adelante por aquí?',
+    'The team confirms the spot once you pick a date. Can I message you later about it?',
+  ])('keeps a future-tense team fact: %s', draft => {
+    expect(validateConsentAsk(`${draft} ${CONSENT_ASK_MARKER}`).ok).toBe(true);
+  });
+
+  it.each([
     'Respondes cuando puedas, no hay afán. ¿Te puedo escribir más adelante por aquí?',
     'Te respondemos lo que sea, no te preocupes. ¿Te puedo escribir más adelante?',
     'Si no quieres perderte la temporada, te aviso. ¿Te puedo escribir más adelante?',

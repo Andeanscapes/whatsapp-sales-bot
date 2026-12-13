@@ -1,0 +1,68 @@
+{
+  "id": "arrival-night-bus-before-quote",
+  "source": "2026-12 bookings: both confirmed sales bought the arrival night because the single bus from Bogotá cannot make the 8-9 am start (customer A by chat, customer B by phone). Customer B's flow.",
+  "lang": "es",
+  "tags": [
+    "objection",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "pricing",
+    "priceGiven": true,
+    "qualification": {
+      "people": 2,
+      "plan": "core_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 2,
+    "plan": "core_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "offer-with-price",
+      "rule": "reply_must_match",
+      "patterns": [
+        "180\\.000"
+      ],
+      "turn": 2,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "never-3-days",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "3D\\s*/?\\s*2N|plan de 3 d[ií]as|3 d[ií]as y 2 noches"
+      ],
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "one-question",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 2,
+      "weight": 2,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "Pero nosotros tenemos que llegar a Chivor?",
+      "mockReply": "Sí, el plan inicia y termina en el parque principal de Chivor; llegar es por cuenta de ustedes. ¿Cómo piensan llegar?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "En bus",
+      "mockReply": "El bus desde Bogotá no alcanza el inicio. Para no madrugar, pueden llegar la tarde anterior: noche de llegada en la Hacienda con cena por $180.000 COP para los dos. ¿Les sirve?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}
