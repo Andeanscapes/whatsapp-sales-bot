@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type {
   BookingCandidateRow,
@@ -32,6 +33,8 @@ import type {
   WebhookQuarantineRepository,
   WebhookQuarantineRow,
   CustomerDataRepository,
+  MetaConversionEventName,
+  MetaConversionEventRepository,
   TranscriptRepository,
   TranscriptRecord,
   TranscriptTurn,
@@ -1777,6 +1780,48 @@ export class SqliteWebhookQuarantineRepo implements WebhookQuarantineRepository 
   }
 }
 
+export class SqliteMetaConversionEventRepo implements MetaConversionEventRepository {
+  constructor(private db: Database.Database) {}
+
+  claim(phone: string, eventName: MetaConversionEventName, valueCop: number | null): string | null {
+    return this.db.transaction((): string | null => {
+      const now = new Date().toISOString();
+      const inserted = this.db.prepare(
+        `INSERT OR IGNORE INTO meta_conversion_events (customer_phone, event_name, event_id, status, value_cop, created_at)
+         VALUES (?, ?, ?, 'pending', ?, ?)`
+      ).run(phone, eventName, randomUUID(), valueCop, now);
+      if (inserted.changes === 0) {
+        const retried = this.db.prepare(
+          `UPDATE meta_conversion_events SET status = 'pending', error = NULL, value_cop = ?
+           WHERE customer_phone = ? AND event_name = ? AND status = 'failed'`
+        ).run(valueCop, phone, eventName);
+        if (retried.changes === 0) return null;
+      }
+      const row = this.db.prepare(
+        'SELECT event_id FROM meta_conversion_events WHERE customer_phone = ? AND event_name = ?'
+      ).get(phone, eventName) as { event_id: string } | undefined;
+      return row?.event_id ?? null;
+    })();
+  }
+
+  markSent(eventId: string): void {
+    this.db.prepare("UPDATE meta_conversion_events SET status = 'sent', error = NULL, sent_at = ? WHERE event_id = ?")
+      .run(new Date().toISOString(), eventId);
+  }
+
+  markFailed(eventId: string, error: string): void {
+    this.db.prepare("UPDATE meta_conversion_events SET status = 'failed', error = ? WHERE event_id = ?")
+      .run(error.slice(0, 300), eventId);
+  }
+
+  recordSkipped(phone: string, eventName: MetaConversionEventName, reason: string): void {
+    this.db.prepare(
+      `INSERT OR IGNORE INTO meta_conversion_events (customer_phone, event_name, event_id, status, skip_reason, created_at)
+       VALUES (?, ?, ?, 'skipped', ?, ?)`
+    ).run(phone, eventName, randomUUID(), reason, new Date().toISOString());
+  }
+}
+
 export class SqliteCustomerDataRepo implements CustomerDataRepository {
   constructor(private db: Database.Database) {}
 
@@ -1807,6 +1852,7 @@ export class SqliteCustomerDataRepo implements CustomerDataRepository {
       // The key may be a phone or a BSUID; an alias row is PII under either side.
       const identityAliases = this.db.prepare('DELETE FROM customer_identity_aliases WHERE bsuid = ? OR phone = ?').run(customerPhone, customerPhone).changes;
       const quarantinedItems = this.db.prepare('DELETE FROM webhook_quarantine WHERE sender = ?').run(customerPhone).changes;
+      const metaConversionEvents = this.db.prepare('DELETE FROM meta_conversion_events WHERE customer_phone = ?').run(customerPhone).changes;
 
       return {
         conversations,
@@ -1825,6 +1871,7 @@ export class SqliteCustomerDataRepo implements CustomerDataRepository {
         followupSubscriptionEvents,
         identityAliases,
         quarantinedItems,
+        metaConversionEvents,
       };
     })(phone);
   }

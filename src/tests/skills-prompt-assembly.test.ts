@@ -1127,7 +1127,8 @@ describe('skills-prompt-assembly', () => {
     expect(solo).not.toMatch(/370\.000|550\.000|670\.000/);
     expect(solo).not.toMatch(/480\.000|740\.000/);
     expect(solo).toMatch(/PUNTO DE INICIO: [^\n]*Chivor/);
-    expect(solo).toMatch(/Obligatorio: escribe la palabra "recomendado"[^\n]*junto a CORE/);
+    expect(solo).toMatch(/CORE: \$[\d.]+ COP \(recomendado\)/);
+    expect(solo).toMatch(/Obligatorio: conserva la etiqueta "recomendado" que trae el total de CORE/);
     expect(solo).not.toMatch(/menciona primero/);
     expect(solo).toMatch(/Obligatorio: sin acuse inicial [^;]*; la respuesta empieza directamente con una frase de valor \(lo que incluye, en palabras de cliente: [^)]*\)[^.]*con a lo sumo tres de esas cosas, sin lista y sin cifras/);
     expect(solo).not.toMatch(/\(anticipo/);
@@ -1139,7 +1140,7 @@ describe('skills-prompt-assembly', () => {
     expect(solo).toContain('Esa pregunta va en máximo 8 palabras, sin repetir las diferencias');
     // Named plans are quoted as asked; one missing at the site quotes nothing (never a partial comparison).
     const named = line(2, { requestedPlanIds: ['prime_2d1n_chivor', 'core_2d1n_chivor'] });
-    expect(named).toMatch(/PRIME: \$1\.700\.000 COP \| CORE: \$950\.000 COP\./);
+    expect(named).toMatch(/PRIME: \$1\.700\.000 COP \| CORE: \$950\.000 COP \(recomendado\)\./);
     expect(named).not.toContain('BASIC');
     expect(line(2, { requestedPlanIds: ['core_2d1n_chivor', 'prime_2d1n_coscuez'] })).toBe('');
     const couple = line(2);

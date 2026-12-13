@@ -2,17 +2,11 @@ import { randomUUID } from 'crypto';
 import { env } from '../config/env.js';
 import { getSkills, isDynamicDataFresh, type Skills } from '../services/skill-loader.js';
 import { findActiveExperience, getPlans, getPublicPaymentFactsForPlan, hasPublicPaymentFacts, isPlanPaused, isPricingAvailable } from '../services/product-registry.js';
-import { calculatePriceQuote, type TransportNeed } from '../services/pricing-calculator.js';
+import { calculatePriceQuote, parseTransportNeed } from '../services/pricing-calculator.js';
 import { createMercadoPagoPreference } from '../services/mercadopago-service.js';
 import { sendBridgeReply } from '../services/bridge-service.js';
 import { normalizeCommandPhone } from './phone.js';
 import type { CommandContext } from './index.js';
-
-function transportNeed(value: string | null): TransportNeed | undefined {
-  return value === 'own' || value === 'from_bogota' || value === 'public_bus' || value === 'yes'
-    ? value
-    : undefined;
-}
 
 function paymentLinkReply(
   skills: Skills,
@@ -96,7 +90,7 @@ export async function paymentHandler(ctx: CommandContext): Promise<string> {
   const quote = calculatePriceQuote(experience, {
     planId,
     people,
-    transportNeed: transportNeed(conversation.collected_transport_need),
+    transportNeed: parseTransportNeed(conversation.collected_transport_need),
   });
   if (!quote || quote.total == null || paymentFacts.depositPercent <= 0) {
     return 'No pude calcular un anticipo autorizado.';
@@ -144,7 +138,7 @@ function currentDepositAmount(
   const quote = calculatePriceQuote(experience, {
     planId: conversation.collected_plan,
     people: conversation.collected_people,
-    transportNeed: transportNeed(conversation.collected_transport_need),
+    transportNeed: parseTransportNeed(conversation.collected_transport_need),
   });
   const depositPercent = getPublicPaymentFactsForPlan(skills, experience, conversation.collected_plan).depositPercent;
   return quote?.total == null || depositPercent <= 0 ? null : Math.round(quote.total * depositPercent / 100);

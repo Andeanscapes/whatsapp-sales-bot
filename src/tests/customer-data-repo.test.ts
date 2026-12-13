@@ -55,6 +55,7 @@ function seedCustomer(phone: string, messageId: string): void {
   repos.followupSubscriptionEvent.claim(phone, 'recurring', 'r1', 3, 10);
   repos.identityAlias.record(`CO.${phone}`, phone);
   repos.webhookQuarantine.insert({ sender: phone, reason: 'unparsable_message', fields: null, rawJson: '{}' });
+  repos.metaConversionEvents.claim(phone, 'QualifiedLead', null);
 }
 
 beforeEach(() => {
@@ -87,6 +88,7 @@ describe('CustomerDataRepository.deleteCustomer', () => {
       followupSubscriptionEvents: 1,
       identityAliases: 1,
       quarantinedItems: 1,
+      metaConversionEvents: 1,
     });
 
     expect(repos.conversation.getByPhone(phone)).toBeUndefined();
@@ -130,6 +132,7 @@ describe('CustomerDataRepository.deleteCustomer', () => {
       followupSubscriptionEvents: 0,
       identityAliases: 0,
       quarantinedItems: 0,
+      metaConversionEvents: 0,
     });
   });
 });
