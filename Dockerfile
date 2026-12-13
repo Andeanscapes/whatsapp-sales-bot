@@ -1,4 +1,4 @@
-FROM node:24.24.0-bookworm-slim AS base
+FROM node:26.14.0-bookworm-slim AS base
 WORKDIR /app
 
 RUN apt-get update \
