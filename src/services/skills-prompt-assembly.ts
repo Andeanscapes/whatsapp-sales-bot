@@ -1318,7 +1318,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       // cue, so the cue states the size limit and asks for one paragraph.
       // Live 2026-11-11 (EN): "Marca/Menciona" was skipped ("I'd go with CORE", no day option),
       // the same miss the options cue had; the obligatory wording fixed it there.
-      const recommendedCue = guidance.recommendedName ? `Obligatorio: escribe la palabra "${recommendedWord(lang)}" junto a ${guidance.recommendedName}. ` : '';
+      const recommendedCue = guidance.recommendedName ? `Obligatorio: conserva la etiqueta "${recommendedWord(lang)}" que trae el total de ${guidance.recommendedName}, junto a su cifra; es una de sus cuatro palabras. ` : '';
       // Clarity before number (2.5.1): one line of what the trip includes, in outcomes, before the
       // totals. The day plan is named only when the lead asked for one day or a lower budget.
       // The first sentence carries the start point too (2.4.0 price turns had it): a separate cue was dropped in live runs.
@@ -1330,12 +1330,18 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
         : '';
       // Order: the recommended overnight plan first. No deposit % here: the payment guard strips any
       // payment clause until a date is confirmed (reply-guard stripPaymentMoveWithoutDate).
-      const totals = priced.map(entry => `${shortPlanName(entry.name) ?? entry.name}: ${formatMoney(entry.total, entry.currency, moneyLang)} ${entry.currency}`).join(' | ');
+      // The model copies this line verbatim, while a separate "write recomendado" instruction was
+      // skipped in 4 of 9 live ES runs (2026-12-14): the catalog's recommended label rides on it.
+      const totals = priced.map(entry => {
+        const name = shortPlanName(entry.name) ?? entry.name;
+        const label = guidance.recommendedName && name === guidance.recommendedName ? ` (${recommendedWord(lang)})` : '';
+        return `${name}: ${formatMoney(entry.total, entry.currency, moneyLang)} ${entry.currency}${label}`;
+      }).join(' | ');
       const priceNoPlanLimit = REPLY_CHAR_LIMIT.priceNoPlan;
       if (lang === 'en' && !dayCue) {
         const start = guidance.meetingPoint ? ` State that the plan starts at ${guidance.meetingPoint}, naming the town${arrivesOnOwn(collectedFields?.transporte) ? ', and that getting there is on your own' : ''}.` : '';
         const recommendation = guidance.recommendedName && plansToQuote.some(plan => shortPlanName(plan.name) === guidance.recommendedName)
-          ? ` Label ${guidance.recommendedName} "recommended".` : '';
+          ? ` Keep the "recommended" label next to ${guidance.recommendedName}'s total; it counts as one of its four words.` : '';
         // The inclusion used to share one clause with the logistics ("one short sentence with
         // logistics and one shared inclusion"), and live EN dropped the inclusion while keeping
         // the logistics, so the figure arrived with no value before it — the 41%-silence shape
