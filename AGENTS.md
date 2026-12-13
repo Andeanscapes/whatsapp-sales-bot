@@ -1101,6 +1101,17 @@ without having seen a real exit code.
   customer message while the bot replies, a `human_only` lead always reaches someone, and
   the daily alert dedupe restarts at the close. "Sí" to the bot's availability offer and a
   receipt photo page the team. Notices and alerts only: none writes to the customer.
+- **Meta conversion events are reporting, not messaging** (`meta-conversions.ts`, off unless
+  `META_CAPI_ENABLED`). `QualifiedLead` fires only for a commercial handoff
+  (`hot_lead` / `reservation_handoff` with score >= `BRIDGE_SCORE_THRESHOLD`); ops alerts and
+  unexpected questions (`call_requested`, `quote_mismatch_blocked`, `large_group`…) never count.
+  `Purchase` fires on a `/booking` that goes through, valued at the calculator total of the
+  stored plan plus accepted add-ons. Owner decision 2026-12: campaign leads only, so an event
+  carries the stored `ctwa_clid` and nothing else about the customer (no phone, hash or name);
+  a lead without one is `skipped`. One row per customer and event in
+  `meta_conversion_events` (erased by `deleteCustomer`); a send never throws and never
+  blocks the alert or the booking. Meta rejects events older than 7 days, so history cannot
+  be backfilled.
 - **The arrival night is catalog data on the plans that list it** (owner 2026-12: every
   Chivor plan, no Coscuez). 1 person 110.000, 2 people 180.000, +110.000 per extra
   person, deposit on the plan only: all in `sites.chivor.addons.arrival_night`. Offered

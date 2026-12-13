@@ -322,3 +322,21 @@ CREATE TABLE IF NOT EXISTS webhook_quarantine (
 );
 CREATE INDEX IF NOT EXISTS idx_webhook_quarantine_created
   ON webhook_quarantine(created_at);
+
+-- Conversion events reported to Meta (Conversions API for Business Messaging).
+-- One row per customer and event: QualifiedLead on a commercial handoff, Purchase on
+-- /booking. Only campaign leads (stored ctwa_clid) are sent; others are 'skipped'.
+-- event_id is random so no customer identifier ever leaves in it.
+CREATE TABLE IF NOT EXISTS meta_conversion_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_phone TEXT NOT NULL,
+  event_name TEXT NOT NULL CHECK (event_name IN ('QualifiedLead', 'Purchase')),
+  event_id TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'sent', 'failed', 'skipped')),
+  skip_reason TEXT,
+  value_cop INTEGER,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  sent_at TEXT,
+  UNIQUE (customer_phone, event_name)
+);

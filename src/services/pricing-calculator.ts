@@ -13,6 +13,13 @@ export interface PriceQuoteInput {
   addonIds?: string[];
 }
 
+/** A stored `collected_transport_need` as a calculator input; anything else is unknown. */
+export function parseTransportNeed(value: string | null | undefined): TransportNeed | undefined {
+  return value === 'own' || value === 'from_bogota' || value === 'public_bus' || value === 'yes'
+    ? value
+    : undefined;
+}
+
 export interface PriceQuote {
   planId: string;
   people: number;

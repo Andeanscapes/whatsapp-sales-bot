@@ -14,6 +14,10 @@ const { mockSendTelegram } = vi.hoisted(() => ({
   mockSendTelegram: vi.fn<(_chatId: string, _text: string) => Promise<void>>(() => Promise.resolve()),
 }));
 
+const { mockReportPurchase } = vi.hoisted(() => ({ mockReportPurchase: vi.fn(() => Promise.resolve()) }));
+
+vi.mock('../services/meta-conversions.js', () => ({ reportPurchase: mockReportPurchase }));
+
 vi.mock('../services/telegram-bot.js', () => ({
   sendTelegramMessage: mockSendTelegram,
   startTelegramBot: vi.fn(),
@@ -40,6 +44,7 @@ beforeEach(() => {
   env.LEAD_ROUTING_JSON = JSON.stringify(config);
   resetRoutingConfigCache();
   mockSendTelegram.mockReset();
+  mockReportPurchase.mockClear();
 });
 
 afterEach(() => {
@@ -49,6 +54,26 @@ afterEach(() => {
 });
 
 describe('/booking command', () => {
+  it('reports the purchase to Meta once, only for a booking that goes through', async () => {
+    repos.conversation.upsert(PHONE, { collected_name: 'Camila', language: 'es' });
+    repos.conversation.setAssignment(PHONE, { assignedLineId: 'line1_bridge', assignedAgentChat: '111' });
+
+    await bookingHandler({ repos, chatId: 111, args: [PHONE] });
+    expect(mockReportPurchase).toHaveBeenCalledTimes(1);
+    expect(mockReportPurchase).toHaveBeenCalledWith(repos, PHONE);
+
+    const again = await bookingHandler({ repos, chatId: 111, args: [PHONE] });
+    expect(again).toContain(bridgeMessages.alreadyBooked(repos.conversation.getBookedAt(PHONE)?.slice(0, 10) ?? ''));
+    expect(mockReportPurchase).toHaveBeenCalledTimes(1);
+  });
+
+  it('never reports a refused booking (lead of another agent)', async () => {
+    repos.conversation.upsert(PHONE, { collected_name: 'Camila', language: 'es' });
+    repos.conversation.setAssignment(PHONE, { assignedLineId: 'line1_bridge', assignedAgentChat: '111' });
+    await bookingHandler({ repos, chatId: 222, args: [PHONE] });
+    expect(mockReportPurchase).not.toHaveBeenCalled();
+  });
+
   it('marks converted_at and broadcasts to all lines', async () => {
     repos.conversation.upsert(PHONE, { collected_name: 'David', language: 'es' });
     repos.conversation.setAssignment(PHONE, { assignedLineId: 'line1_bridge', assignedAgentChat: '111' });

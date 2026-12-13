@@ -3,6 +3,7 @@ import { broadcastToAllLines } from '../services/broadcast.js';
 import { assignLine, getLineByTelegramChat, isOwnerChat, isReferralLine, pickSalesLine } from '../services/lead-routing.js';
 import { bridgeMessages } from '../services/bridge-messages.js';
 import { bogotaLocalToUtcIso, getBogotaCalendarDate } from '../services/colombia-calendar.js';
+import { reportPurchase } from '../services/meta-conversions.js';
 import { normalizeCommandPhone } from './phone.js';
 import type { CommandContext } from './index.js';
 
@@ -59,6 +60,7 @@ export async function bookingHandler(ctx: CommandContext): Promise<string> {
   if (existing) return bridgeMessages.alreadyBooked(existing.slice(0, 10));
 
   ctx.repos.conversation.setBooked(phone, paymentDay?.iso);
+  void reportPurchase(ctx.repos, phone);
 
   const line = getLineByTelegramChat(chatId);
   const who = line ? `${line.agentName}${isReferralLine(line) ? ` (${line.displayNumber})` : ''}` : 'Telegram';
