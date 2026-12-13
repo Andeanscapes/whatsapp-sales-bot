@@ -1,0 +1,53 @@
+{
+  "id": "arrival-night-not-for-coscuez",
+  "source": "2026-12 bookings: both confirmed sales bought the arrival night because the single bus from Bogotá cannot make the 8-9 am start (customer A by chat, customer B by phone). Coscuez plans do not have it.",
+  "lang": "en",
+  "tags": [
+    "objection",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "pricing",
+    "priceGiven": true,
+    "qualification": {
+      "people": 2,
+      "plan": "core_2d1n_coscuez"
+    }
+  },
+  "seedQualification": {
+    "people": 2,
+    "plan": "core_2d1n_coscuez"
+  },
+  "criteria": [
+    {
+      "id": "no-arrival-price",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "180,000|110,000"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "never-3-days",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "3D\\s*/?\\s*2N|3-day plan|three-day plan|3 days and 2 nights"
+      ],
+      "weight": 3,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "Can I arrive the evening before with an arrival night?",
+      "mockReply": "The arrival night isn't available on this plan. Want me to explain how to get to the starting point?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

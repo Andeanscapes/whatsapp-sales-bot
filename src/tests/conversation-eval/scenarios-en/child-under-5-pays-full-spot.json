@@ -1,0 +1,87 @@
+{
+  "id": "child-under-5-pays-full-spot",
+  "source": "2026-12-13 export (lead ***3969): a couple added a 4-year-old girl and was quoted for 2 with 'la niña de 4 años no paga'. Every child pays a full spot; with 4 or less the team reviews the case (owner rule).",
+  "lang": "en",
+  "tags": [
+    "objection",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "pricing",
+    "priceGiven": false,
+    "qualification": {
+      "people": 2,
+      "plan": "core_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 2,
+    "plan": "core_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "under-age-alert",
+      "rule": "output_flag_equals",
+      "flag": "shouldAlertOwner",
+      "expected": true,
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "child-in-total",
+      "rule": "group_quote_integrity",
+      "people": 3,
+      "planId": "core_2d1n_chivor",
+      "expectedTotal": 1425000,
+      "turn": 2,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "never-free",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "(?:doesn'?t|don'?t|does not|do not) pay|free|no charge|not counted"
+      ],
+      "turn": 2,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "team-reviews",
+      "rule": "reply_must_match",
+      "patterns": [
+        "team"
+      ],
+      "turn": 2,
+      "weight": 2
+    },
+    {
+      "id": "one-question",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 2,
+      "weight": 2,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "We also have a 4-year-old girl",
+      "expect": {
+        "shouldSendReply": true
+      },
+      "mockReply": "Got it. Which date works for you?"
+    },
+    {
+      "user": "How much would it be?",
+      "mockReply": "For 3 people, CORE comes to *$1,425,000 COP*. The team confirms whether your 4-year-old can join before booking. Shall I check availability for January 9th?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

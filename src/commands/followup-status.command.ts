@@ -112,6 +112,12 @@ export async function followupStatusHandler(ctx: CommandContext): Promise<string
   } else {
     lines.push(`status: ${subscription.status}`);
     lines.push(`asked_at: ${ago(subscription.asked_at, now)}`);
+    // A proactive ask always has its consent_ask event row; the in-chat ask has none.
+    if (subscription.status === 'pending' && subscription.ask_outbound_message_id) {
+      // Looked up by id: the event list above is capped and may not reach an older ask.
+      const proactive = ctx.repos.followupSubscriptionEvent.isConsentAskMessage(phone, subscription.ask_outbound_message_id);
+      lines.push(`origen de la pregunta: ${proactive ? 'programada (23h)' : 'en chat'}`);
+    }
     // `consent_session` drives the cycle key, so both are shown: an operator
     // debugging a missing ask needs to know which event row to look for.
     // `followup_subscriptions.ask_attempts` is deliberately NOT shown — no code

@@ -16,11 +16,18 @@ export const bridgeMessages = {
   serviceWindowClosed: 'Fuera de la ventana de 24h de WhatsApp. El cliente debe escribir primero o usa una plantilla aprobada.',
   noActiveChat: 'No hay chat activo.',
   chatClosed: (phone: string): string => `Chat cerrado con ${phone}.`,
+  /** Where this lead's next messages go after a bridge closes. */
+  afterBridge: (phone: string, silenced: boolean, noticeHours: number): string => silenced
+    ? `Bot silenciado para ${phone}: te reenvio aqui cada mensaje suyo.`
+    : noticeHours > 0
+      ? `El bot responde a ${phone}; te aviso aqui de sus mensajes por ${noticeHours}h.`
+      : `El bot responde a ${phone}.`,
   sent: (phone: string): string => `Enviado a ${phone}`,
   sendFailed: (reason: string): string => `Error enviando WhatsApp desde bridge: ${reason}`,
   bridgeUsage: 'Uso: /chat <telefono>',
   leadUsage: 'Uso: /lead <telefono>',
-  bookingUsage: 'Uso: /booking <telefono>',
+  bookingUsage: 'Uso: /booking <telefono> [AAAA-MM-DD fecha del pago]',
+  bookingInvalidDate: 'Fecha invalida. Usa AAAA-MM-DD: una fecha real, no futura y de los ultimos 180 dias.',
   deleteUsage: 'Uso: /delete <telefono>',
   deletePendingPayment: (phone: string): string =>
     `${phone} tiene un pago pendiente. No se borra para no perder la reserva. Usa /resetme solo para tu propio numero.`,
@@ -74,15 +81,15 @@ export const bridgeMessages = {
       `bridge sessions: ${params.bridgeSessions}`,
     ].join('\n'),
   alreadyBooked: (sinceDay: string): string => `Ya estaba confirmado desde ${sinceDay}.`,
-  bookingConfirmed: (who: string): string => `Reserva confirmada para ${who}. Se notifico a todas las lineas.`,
+  bookingConfirmed: (who: string, paidDay?: string): string => `Reserva confirmada para ${who}${paidDay ? ` (pago del ${paidDay})` : ''}. Se notifico a todas las lineas.`,
   botPausedConfirmed: 'Bot pausado. Se notifico a todas las lineas.',
   botResumedConfirmed: 'Bot reactivado. Se notifico a todas las lineas.',
   botPausedBroadcast: (who: string): string =>
     `⏸️ Bot PAUSADO por ${who}\nEl bot no respondera a clientes hasta /resume.`,
   botResumedBroadcast: (who: string): string =>
     `▶️ Bot REACTIVADO por ${who}\nEl bot esta respondiendo a clientes de nuevo.`,
-  bookingBroadcast: (params: { who: string; phone: string; name: string | null }): string =>
-    `🎉 Nueva reserva de *${params.name ?? params.phone}* — ${params.phone}\nConfirmada por ${params.who}.\nUn lead mas convertido para el equipo 👏`,
+  bookingBroadcast: (params: { who: string; phone: string; name: string | null; paidDay?: string }): string =>
+    `🎉 Nueva reserva de *${params.name ?? params.phone}* — ${params.phone}\nConfirmada por ${params.who}${params.paidDay ? ` (pago del ${params.paidDay})` : ''}.\nUn lead mas convertido para el equipo 👏`,
   chatActiveHeader: (phone: string): string =>
     `Chat activo con ${phone}. Escribe mensajes normales aqui para responder por WhatsApp.\nUsa /end para cerrar.`,
   newCustomerMessage: (phone: string, text: string): string => customerMessageBody(phone, text),

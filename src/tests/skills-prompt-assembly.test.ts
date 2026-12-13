@@ -1107,7 +1107,7 @@ describe('skills-prompt-assembly', () => {
       /APERTURA DE ANUNCIO: primer mensaje[^\n]*/.exec(assembleSystemPrompt(input))?.[0] ?? '';
     const base = { skills: loadSkills(), lang: 'es', collectedFields: { site: 'chivor' } } as const;
     const cold = line({ ...base, entryMarker: { code: 'C01', temperature: 'cold' }, adOpeningTurn: true });
-    expect(cold).toMatch(/solo, en pareja o para un grupo/);
+    expect(cold).toMatch(/por su cuenta, en pareja o en grupo/);
     expect(cold).toMatch(/Sin precios/);
     expect(cold).toContain('no hace falta que sepa de esmeraldas');
     expect(line({ ...base, entryMarker: { code: 'R01', temperature: 'retargeting' }, adOpeningTurn: true })).not.toBe('');

@@ -94,6 +94,11 @@ export interface ProcessMessageOutput {
    * an explicit request.
    */
   galleryRequestedByCustomer?: boolean;
+  /**
+   * The reply is a validated in-chat consent ask (§PERMISO-EN-CHAT), marker already
+   * stripped. The webhook marks the subscription pending with the sent message id.
+   */
+  consentAskInChat?: boolean;
   conversationMode?: ConversationMode;
   salesPhase?: string | null;
   softClosed?: boolean;

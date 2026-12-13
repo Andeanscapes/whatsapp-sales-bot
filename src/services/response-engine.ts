@@ -13,7 +13,7 @@ import { DeepSeekLlmClient } from './llm/deepseek-llm-client.js';
 import { runLeadAnalysis } from './lead-analysis-runner.js';
 import type { LlmTurn } from './llm/llm-client.js';
 import type { MergedQualification, OutboundDateAction, ProcessMessageInput, ProcessMessageOutput } from './types.js';
-import { getActiveExperience, getSiteCommonQuestions, getFutureAvailableDatesForPlan, getGalleryImages, getPlans, hasPublicPaymentFacts, isPlanPaused, isPricingAvailable, getPublicPaymentFactsForPlan, hasMultipleExperiences, getExperiences, scopeSkillsToExperience, getDynamicPlanImages, getOwnerImage, getSiteFallbackGalleryTheme, scopeGalleryToPlan, resolveCurrentPlanId, getCultureVideoLinks, getPlanVideoLinks } from './product-registry.js';
+import { getActiveExperience, getSiteCommonQuestions, getFutureAvailableDatesForPlan, getGalleryImages, getPlans, hasPublicPaymentFacts, isPlanPaused, isPricingAvailable, getPublicPaymentFactsForPlan, hasMultipleExperiences, getExperiences, scopeSkillsToExperience, getDynamicPlanImages, getOwnerImage, getSiteFallbackGalleryTheme, scopeGalleryToPlan, resolveCurrentPlanId, getCultureVideoLinks, getPlanVideoLinks, getAgePolicy, getPlanAddon, getAddonAliases } from './product-registry.js';
 import type { ActiveExperience, PublicPaymentFacts } from './product-registry.js';
 import { calculatePerPersonEquivalent, calculatePriceQuote, findQuotedAlternative, getQuoteFingerprint, isQuoteFingerprintStale, quoteFingerprintPlanId, listCheaperPlanQuotes, formatCop, type TransportNeed } from './pricing-calculator.js';
 import {
@@ -44,6 +44,7 @@ import {
   isGroupSizeQuestion,
 } from './qualification-engine.js';
 import { findQuoteMismatches, type QuoteGuardContext } from './quote-guard.js';
+import { ADDON_ID_ARRIVAL_NIGHT } from './dynamic-data-service.js';
 import { canSendPlanImage, findPlanBrochureImage, galleryImageLimit, hasShownLlmGallery, PLAN_BROCHURE_THEME, planCardSentRecently, remainingGalleryImageBudget, selectBalancedByCategory } from './media-service.js';
 import {
   isSoftCloseMessage,
@@ -51,6 +52,14 @@ import {
   isDeliberationMessage,
   isTransportObjectionMessage,
   isExplicitSalesDecline,
+  isCallRequest,
+  isPostQuoteDeferral,
+  isCupoOfferAccepted,
+  isArrivalFriction,
+  isExtraNightRequest,
+  addonDecision,
+  namesAddon,
+  isTargetedNegative,
   isAdcodeNoise,
   containsInternalEntryMarker,
   isReEngagementMessage,
@@ -92,7 +101,7 @@ import {
   isPhotoSiteCorrection,
 } from './reply-guard.js';
 import { findEntryMarker, parseEntryMarker } from './entry-marker.js';
-import { classifyPendingConsentReply, isAskSupersededBy, isDuplicateConsentEcho, isFollowupPermissionQuestion, isGreetingOnly } from './followup-consent.js';
+import { CONSENT_ASK_MARKER, classifyPendingConsentReply, isAskSupersededBy, isDuplicateConsentEcho, isFollowupPermissionQuestion, isGreetingOnly, validateConsentAsk } from './followup-consent.js';
 import { detectRequestedGalleryThemes, selectContextualImage } from './contextual-media.js';
 import { assignLine, isReferralLine } from './lead-routing.js';
 import { MONTH_NAMES } from './constants.js';
@@ -153,7 +162,7 @@ function bogotaTodayIso(): string {
  * "5 de enero de 2020"; an ISO `collected_date` is the fallback. With no day, the
  * whole month must be over.
  */
-function isStoredDatePast(conversation: ConversationRow): boolean {
+export function isStoredDatePast(conversation: ConversationRow): boolean {
   const today = bogotaTodayIso();
   const { collected_date_canon_year: year, collected_date_canon_month: month, collected_date_canon_day: day } = conversation;
   if (year != null && month != null) {
@@ -177,12 +186,19 @@ function formatReturningContext(
 ): string {
   const lastOutbound = repos.message.getLastOutboundBody(customerPhone) ?? '';
   const lastText = repos.message.getLastOutboundTextBody(customerPhone);
+  // A past stored date is never offered again: a returning lead got "¿Seguimos con el 24 de
+  // octubre?" in December (2.7.0 export) because our old question was quoted verbatim.
+  const pastDate = conversation.collected_date != null && isStoredDatePast(conversation);
+  const lastQuestionNamesPastDate = pastDate && lastText != null
+    && normalizeForKeywordMatch(lastText).includes(normalizeForKeywordMatch(String(conversation.collected_date)));
   // A permission ask is not the sales thread: "retómala" made the model re-ask it.
   const lastQuestion = lastOutbound.startsWith('[template:')
     ? 'último contacto nuestro: plantilla de seguimiento'
     : lastText && isFollowupPermissionQuestion(lastText)
       ? 'último contacto nuestro: pedimos permiso para escribirle (no lo retomes)'
-      : formatLastQuestion(lastText);
+      : lastQuestionNamesPastDate
+        ? 'último contacto nuestro: hablaba de una fecha que ya pasó (no lo retomes)'
+        : formatLastQuestion(lastText);
   const step = furthestReturningStep(conversation, facts.planId);
   const fields = [
     formatSilence(facts.silenceMs),
@@ -191,7 +207,7 @@ function formatReturningContext(
       : facts.planId ? `plan=${facts.planName ?? facts.planId}` : 'sin plan guardado',
     conversation.collected_people != null ? `personas=${conversation.collected_people}` : null,
     conversation.collected_transport_need ? `transporte=${conversation.collected_transport_need}` : null,
-    conversation.collected_date ? `fecha=${conversation.collected_date}${isStoredDatePast(conversation) ? ' (ya pasó)' : ''}` : null,
+    conversation.collected_date ? `fecha=${conversation.collected_date}${pastDate ? ' (ya pasó) — no la ofrezcas; propone una fecha publicada vigente de DATOS' : ''}` : null,
     conversation.price_given_at ? 'precio ya entregado antes del silencio' : null,
     conversation.sales_phase ? `fase=${conversation.sales_phase}` : null,
     `paso alcanzado=${step.label}`,
@@ -207,7 +223,7 @@ function furthestReturningStep(
   planId: string | null,
 ): { label: string; blockers: string } {
   if (conversation.handed_off_at) return { label: 'pidió reservar', blockers: 'el pago o la confirmación del cupo' };
-  if (conversation.price_given_at && conversation.date_status === 'selected') {
+  if (conversation.price_given_at && conversation.date_status === 'selected' && !isStoredDatePast(conversation)) {
     return { label: 'cotización y fecha elegida', blockers: 'la logística o el pago' };
   }
   if (conversation.price_given_at) return { label: 'cotización entregada', blockers: 'el valor o la fecha' };
@@ -950,6 +966,20 @@ export function isConsentAskSuperseded(
   return later.length >= CONSENT_SUPERSEDE_SCAN_LIMIT || isAskSupersededBy(later);
 }
 
+/**
+ * Strips `[[FOLLOWUP_CONSENT]]` from an inbound reply (leak/strip guard only). The
+ * ask counts only when this turn was cued for it and the draft passes the same
+ * validator as the proactive ask; otherwise the text ships and no state is recorded.
+ */
+function takeConsentMarker(turn: LlmTurn, cued: boolean, phone: string): boolean {
+  // Same bounded markerless fallback as the proactive ask.
+  if (!turn.reply.includes(CONSENT_ASK_MARKER)) return cued && validateConsentAsk(turn.reply).ok;
+  const validation = cued ? validateConsentAsk(turn.reply) : null;
+  turn.reply = turn.reply.split(CONSENT_ASK_MARKER).join('').trim();
+  logger.info({ phone, cued, accepted: validation?.ok === true, reason: validation?.reason }, '[FOLLOWUP] in-chat consent marker');
+  return validation?.ok === true;
+}
+
 function persistCollectedFromLlmTurn(repos: ProcessMessageInput['repos'], phone: string, turn: LlmTurn): void {
   const f = turn.collected_fields;
   const dbFields: Record<string, unknown> = {};
@@ -1608,7 +1638,13 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     return fallbackOutput(skills.fallbackReplies[lang].priceDependsOnGroup);
   }
   if (!hasSafetyOverride && customerContext.childAges?.[0] != null) {
-    return fallbackOutput(skills.fallbackReplies[lang].childSuitabilityBoundary.replace('{{age}}', String(customerContext.childAges[0])));
+    // Under the catalog minimum age the team evaluates the case: same reply, plus an ops alert.
+    const minimumAge = getAgePolicy(activeExperience)?.minimumAge;
+    const underMinimumAge = minimumAge != null && customerContext.childAges.some(age => age < minimumAge);
+    return fallbackOutput(
+      skills.fallbackReplies[lang].childSuitabilityBoundary.replace('{{age}}', String(customerContext.childAges[0])),
+      underMinimumAge ? { shouldAlertOwner: true, ownerAlertType: 'child_under_minimum_age' } : undefined,
+    );
   }
 
   // Only after a quote: the cue lists alternatives against the quoted total, and the
@@ -1622,7 +1658,12 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   const deliberationAfterQuote = repos.conversation.getPriceGivenAt(customerPhone) != null
     && isDeliberationMessage(message)
     && !isExplicitSalesDecline(message);
-  if (!hasSafetyOverride && isSoftCloseMessage(message) && !deliberationAfterQuote) {
+  // A negative aimed at one feature/plan/date, or a postponement after a quote, keeps
+  // the lead in the chat: soft-closing them also removed them from the consent ask.
+  const priceGivenBeforeTurn = repos.conversation.getPriceGivenAt(customerPhone) != null;
+  const targetedNegative = isTargetedNegative(message);
+  const deferralAfterQuote = priceGivenBeforeTurn && isPostQuoteDeferral(message);
+  if (!hasSafetyOverride && isSoftCloseMessage(message) && !deliberationAfterQuote && !targetedNegative && !deferralAfterQuote) {
     // Price objections with qualification data are recoverable: let the LLM
     // handle them instead of hard-closing with the IG soft-close.
     const hasQualData = dbQualification.personas != null || dbQualification.fecha != null || dbQualification.nombre != null;
@@ -2010,8 +2051,42 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     && getOwnerImage(skills) != null && canSendPlanImage(repos, customerPhone, 'owner_intro');
   // A scenario asked after the quote gets its own QUOTE LOCK; a price objection keeps its own cue.
   const freshScenarioQuote = !!quoteScenario && !priceObjectionThisTurn;
+  // Arrival night (catalog add-on, Chivor plans opt in): accepted state, offer and refusal.
+  const arrivalNight = getPlanAddon(activeExperience, activePlanId, ADDON_ID_ARRIVAL_NIGHT);
+  const storedAddonIds = repos.conversation.getAcceptedAddonIds(customerPhone);
+  let acceptedAddonIds = storedAddonIds.filter(id => getPlanAddon(activeExperience, activePlanId, id) != null);
+  if (arrivalNight && !consentAnswerTurn) {
+    const decision = addonDecision(message, arrivalNight.aliases, lastAssistantQuestion);
+    if (decision === true && !acceptedAddonIds.includes(arrivalNight.id)) acceptedAddonIds = [...acceptedAddonIds, arrivalNight.id];
+    if (decision === false) acceptedAddonIds = acceptedAddonIds.filter(id => id !== arrivalNight.id);
+  }
+  // A plan switch drops add-ons the new plan does not offer; nothing else writes this.
+  if (acceptedAddonIds.join(',') !== storedAddonIds.join(',')) repos.conversation.setAcceptedAddonIds(customerPhone, acceptedAddonIds);
+  const arrivalNightAccepted = arrivalNight != null && acceptedAddonIds.includes(arrivalNight.id);
+  const arrivalNightOfferedBefore = arrivalNight != null
+    && arrivalNight.aliases.some(alias => repos.message.hasOutboundContaining(customerPhone, alias));
+  const travelsByBus = safeCollected.transporte === 'public_bus' || customerContext.transport === 'public';
+  // A bus traveller with a stored date or a booking request is told on that turn: the bus
+  // cannot make the start. Otherwise only the message itself (friction, more nights) triggers.
+  const arrivalNightTrigger = isArrivalFriction(message) || isExtraNightRequest(message)
+    || (travelsByBus && priceGivenAt != null && (dateSelectedThisTurn || reservationIntentOrConfirmation));
+  // Never on turns that own their reply: a consent answer, a price objection (no upsell
+  // there) or the close the customer just accepted.
+  const arrivalNightTurnAllowed = !consentAnswerTurn && !priceObjectionThisTurn && !closeCtaAcceptedThisTurn;
+  const arrivalNightCue = arrivalNight && arrivalNightTurnAllowed && !arrivalNightAccepted && !arrivalNightOfferedBefore && arrivalNightTrigger
+    // Never in the opener: a first message with no plan chosen yet. A stored plan (a return,
+    // or a seeded thread) is past the opener.
+    && !adOpeningTurn && !(isNewConversation && !storedPlan)
+    ? { mode: 'offer' as const, label: arrivalNight.label, people: typeof safeCollected.personas === 'number' ? safeCollected.personas : null,
+      amount: typeof safeCollected.personas === 'number' ? arrivalNight.amountFor(safeCollected.personas) : null,
+      couple: arrivalNight.amountFor(2), extraNightAsked: isExtraNightRequest(message) }
+    : !arrivalNight && activePlanId && (namesAddon(message, getAddonAliases(activeExperience, ADDON_ID_ARRIVAL_NIGHT)) || isExtraNightRequest(message))
+      && getAddonAliases(activeExperience, ADDON_ID_ARRIVAL_NIGHT).length > 0
+      ? { mode: 'not_available' as const, label: '', people: null, amount: null, couple: null, extraNightAsked: isExtraNightRequest(message) }
+      : null;
   const quoteGuard: QuoteGuardContext = {
     planIds: getPlans(activeExperience).map(plan => plan.id),
+    addonIds: acceptedAddonIds,
     // Objection alternatives may cross sites; otherwise unnamed figures bind to the chosen site.
     preferredSiteId: priceObjectionThisTurn ? null : conversationSiteId,
     peopleCounts: [
@@ -2022,6 +2097,21 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     customerAmounts: extractCopAmounts(message),
   };
   const quoteGuardActive = isPricingAvailable(activeExperience);
+  // In-chat consent ask: once per consent session, after a postponement that follows a
+  // quote, while the lead is still in the chat. Same switch as the proactive ask.
+  const currentSubscription = repos.followupSubscription.getByPhone(customerPhone);
+  // Same parse as followup-service `devAllowlist()`, which cannot be imported here (cycle).
+  const consentDevAllowlist = env.FOLLOWUP_DEV_ALLOWLIST_PHONES.split(',').map(entry => entry.trim()).filter(Boolean);
+  const inChatConsentAsk = env.FOLLOWUP_CONSENT_ASK_ENABLED
+    && !hasSafetyOverride
+    && deferralAfterQuote
+    && conversationMode === 'bot'
+    && !softClosedAt
+    && !consentAnswerTurn
+    && !reservationIntentOrConfirmation
+    && storedConversation?.lead_intent !== 'not_interested'
+    && (currentSubscription == null || (currentSubscription.status === 'unasked' && currentSubscription.deferred_reask_used === 0))
+    && (consentDevAllowlist.length === 0 || consentDevAllowlist.includes(customerPhone));
   const promptInput = {
     skills: planGallerySkills,
     lang,
@@ -2056,6 +2146,9 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     closeAcknowledgment,
     availabilityPending: conversationMode === 'human_pending',
     consentAcceptedThisTurn,
+    inChatConsentAsk,
+    arrivalNight: arrivalNightCue,
+    acceptedAddonIds,
     followupReopenedThisTurn,
     usedEmojis,
     galleryShown,
@@ -2088,7 +2181,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     lang,
     onAttempt: attempt => {
       replyUsageRecorded = true;
-      const cost = estimateDeepSeekCost(attempt.tokens.prompt, attempt.tokens.completion);
+      const cost = estimateDeepSeekCost(attempt.tokens);
       repos.aiUsage.recordUsage({ phone: customerPhone, model: env.DEEPSEEK_MODEL, promptTokens: attempt.tokens.prompt, completionTokens: attempt.tokens.completion, cachedTokens: 0, estimatedCost: cost, purpose: 'reply', success: attempt.success, errorType: attempt.success ? null : 'completion_failed' });
     },
   });
@@ -2125,6 +2218,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   }
 
   let llmTurn = llmResult.turn;
+  let consentAskInChat = takeConsentMarker(llmTurn, inChatConsentAsk, customerPhone);
   const initialParsedMedia = parseMediaMarker(llmTurn.reply);
   const initialVisibleReply = initialParsedMedia?.text ?? llmTurn.reply.trim();
   // A booking request with no operational field missing ends without a question (§T3b).
@@ -2137,7 +2231,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     && !closeCtaAcceptedThisTurn
     && !reservationRequestNeedsNoQuestion
     && !isReviewPause(message)
-    && !isSoftCloseMessage(message)
+    && !(isSoftCloseMessage(message) && !targetedNegative)
     && !isExplicitCustomerFarewell(message)
     && !containsHandoffPhrase(llmTurn.reply);
   const advanceQuestionCorrectionNeeded = advanceQuestionRequired
@@ -2175,14 +2269,17 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       history: llmHistory,
       lang,
       onAttempt: attempt => {
-        const cost = estimateDeepSeekCost(attempt.tokens.prompt, attempt.tokens.completion);
+        const cost = estimateDeepSeekCost(attempt.tokens);
         repos.aiUsage.recordUsage({ phone: customerPhone, model: env.DEEPSEEK_MODEL, promptTokens: attempt.tokens.prompt, completionTokens: attempt.tokens.completion, cachedTokens: 0, estimatedCost: cost, purpose: 'reply', success: attempt.success, errorType: attempt.success ? null : 'completion_failed' });
       },
     });
-    if (retryResult) llmTurn = retryResult.turn;
+    if (retryResult) {
+      llmTurn = retryResult.turn;
+      consentAskInChat = takeConsentMarker(llmTurn, inChatConsentAsk, customerPhone);
+    }
   }
   if (!replyUsageRecorded) {
-    const estimatedCost = estimateDeepSeekCost(llmResult.tokens.prompt, llmResult.tokens.completion);
+    const estimatedCost = estimateDeepSeekCost(llmResult.tokens);
     repos.aiUsage.recordUsage({ phone: customerPhone, model: env.DEEPSEEK_MODEL, promptTokens: llmResult.tokens.prompt, completionTokens: llmResult.tokens.completion, cachedTokens: 0, estimatedCost, purpose: 'reply', success: true });
   }
   if (activeDateWindow) llmTurn.collected_fields.date = null;
@@ -2606,10 +2703,13 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   // them, but a recorded quote and confirmed date are required before a short
   // affirmation can page the owner.
   const explicitCloseCtaConsent = pricePresented && hasConfirmedDate && closeCtaAcceptedThisTurn;
+  // "Sí" to the bot's own availability offer is a request to check the date: page the team.
+  const cupoOfferAccepted = !consentAnswerTurn && isCupoOfferAccepted(message, lastAssistantQuestion);
   const canEnterHumanPending = !closeAcknowledgment && !availabilityDay && !depositQuestion && ((qComplete && pricePresented && (shouldBridgeByScore || deterministicBridgeFallback))
       || strongAvailabilityConfirm
       || (reservationIntent && !explicitCloseCtaConfirmation && pricePresented && !hasConfirmedDate)
       || (reservationIntent && qComplete && pricePresented)
+      || (cupoOfferAccepted && pricePresented && merged.personas != null)
        || explicitCloseCtaConsent);
 
   // `hasSafetyOverride` is not re-checked here: a safety override returns pre-LLM,
@@ -2696,10 +2796,13 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   const greetingImageTurn = greetingPhotoCandidate
     && !needsHumanEffective && !softUnsafePhrasing && !pausedPlanThisTurn && !videoLinkReply;
   const mediaReplyFailure = persistentUnmarkedPhotoPromise || persistentMissingExplicitMarker;
-  const shouldAlertOwner = needsHumanEffective || (!closeAcknowledgment && !availabilityDay && !depositQuestion && hybrid.isHot && pricePresented) || mediaReplyFailure;
+  // A call request pages the team on any turn, including a consent answer: it is an ops
+  // alert, not close inference, and the score stays frozen. A bare "sí" is not one.
+  const callRequested = isCallRequest(message);
+  const shouldAlertOwner = needsHumanEffective || (!closeAcknowledgment && !availabilityDay && !depositQuestion && hybrid.isHot && pricePresented) || mediaReplyFailure || callRequested;
   const ownerAlertType = mediaReplyFailure
     ? 'media_marker_unhonoured'
-    : needsHumanEffective ? 'reservation_handoff' : 'hot_lead';
+    : needsHumanEffective ? 'reservation_handoff' : callRequested ? 'call_requested' : 'hot_lead';
 
   // Explicitly requested photos ship even on a handoff or soft-unsafe turn. Those
   // guards exist to keep UNSOLICITED sales media off a sensitive reply — but the
@@ -2760,6 +2863,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     comparedPlanIds,
     priceObjectionThisTurn,
     galleryRequestedByCustomer,
+    consentAskInChat: consentAskInChat && !needsHumanEffective && isFollowupPermissionQuestion(strippedReplyText),
     reservationReady: closeIntent && hasCoreBooking && pricePresented,
     mediaPlanId: typeof merged.plan === 'string' ? merged.plan : null,
     outboundDateAction: detectOutboundDateAction(strippedReplyText, merged),

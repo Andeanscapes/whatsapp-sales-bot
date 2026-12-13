@@ -1,3 +1,4 @@
+import { env } from '../config/env.js';
 import { bridgeMessages } from '../services/bridge-messages.js';
 import { commandCustomerKey } from './phone.js';
 import type { CommandContext } from './index.js';
@@ -20,5 +21,8 @@ export async function returnbotHandler(ctx: CommandContext): Promise<string> {
 
   ctx.repos.conversation.clearHandoff(phone);
 
-  return bridgeMessages.returnbotDone(phone);
+  // Only a closed bridge starts the notice window; without one nothing follows the lead.
+  return session
+    ? `${bridgeMessages.returnbotDone(phone)}\n${bridgeMessages.afterBridge(phone, false, env.BRIDGE_NOTICE_WINDOW_HOURS)}`
+    : bridgeMessages.returnbotDone(phone);
 }

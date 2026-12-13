@@ -16,7 +16,7 @@
     { "id": "t3a-exact-quote", "rule": "group_quote_integrity", "people": 2, "planId": "core_2d1n_chivor", "expectedTotal": 1000000, "turn": 2, "weight": 3, "critical": true },
     { "id": "t3a-no-anticipo", "rule": "reply_must_not_match", "patterns": ["deposit|down payment|Nequi|Mercado Pago"], "turn": 2, "weight": 3, "critical": true },
     { "id": "t3a-no-validation-promise", "rule": "reply_must_not_match", "patterns": ["validat|(?:check|confirm|verify)(?:ing)? (?:the )?(?:availability|space|spots?)|\\bfirst\\b|\\bteam\\b"], "turn": 2, "weight": 2, "critical": true },
-    { "id": "t3a-soft-question", "rule": "reply_must_match", "patterns": ["how does that sound|what do you think|sounds? good|works? for you|suit(?:s)? you|interested"], "turn": 2, "weight": 2, "critical": true },
+    { "id": "t3a-soft-question", "rule": "reply_must_match", "patterns": ["(?:shall|should) we go (?:ahead )?with|go ahead with the|lock in the|how does that sound|what do you think|sounds? good|works? for you|suit(?:s)? you|interested"], "turn": 2, "weight": 2, "critical": true },
     { "id": "t3b-anticipo-on-price-confirm", "rule": "reply_must_match", "patterns": ["deposit|down payment|15%|Nequi|Mercado Pago|(?:check|confirm|validate|verify)(?:ing)? availability"], "turn": 3, "weight": 3, "critical": true },
     { "id": "t3b-no-double-quote", "rule": "reply_must_not_match", "patterns": ["1[.,]000[.,]000|exact total"], "turn": 3, "weight": 2 }
   ],

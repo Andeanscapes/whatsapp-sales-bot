@@ -104,7 +104,7 @@ export async function analyzeLead(input: AnalyzerInput): Promise<LeadAnalysis | 
     return null;
   }
 
-  const tokens = { prompt: completion.promptTokens, completion: completion.completionTokens };
+  const tokens = { prompt: completion.promptTokens, completion: completion.completionTokens, cached: completion.cachedPromptTokens ?? 0 };
 
   const jsonMatch = completion.content.match(/\{[\s\S]*\}/);
   if (!jsonMatch) {

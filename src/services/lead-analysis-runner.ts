@@ -46,7 +46,7 @@ export async function runLeadAnalysis(repos: Repositories, input: RunLeadAnalysi
     lang: input.lang,
     onAttempt: attempt => {
       usageRecorded = true;
-      const cost = estimateDeepSeekCost(attempt.tokens.prompt, attempt.tokens.completion);
+      const cost = estimateDeepSeekCost(attempt.tokens);
       repos.aiUsage.recordUsage({
         phone: input.customerPhone,
         model: env.DEEPSEEK_MODEL,
@@ -65,7 +65,7 @@ export async function runLeadAnalysis(repos: Repositories, input: RunLeadAnalysi
     const tokens = analysis
       ? { prompt: analysis.promptTokens, completion: analysis.completionTokens }
       : { prompt: 0, completion: 0 };
-    const cost = estimateDeepSeekCost(tokens.prompt, tokens.completion);
+    const cost = estimateDeepSeekCost(tokens);
     repos.aiUsage.recordUsage({
       phone: input.customerPhone,
       model: env.DEEPSEEK_MODEL,

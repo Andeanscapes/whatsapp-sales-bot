@@ -19,9 +19,11 @@ const { mockLlmComplete } = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/llm/deepseek-llm-client.js', () => ({
-  DeepSeekLlmClient: vi.fn().mockImplementation(() => ({
+  DeepSeekLlmClient: vi.fn().mockImplementation(function () {
+    return {
     complete: mockLlmComplete,
-  })),
+  };
+  }),
 }));
 
 vi.mock('../services/budget-guard.js', () => ({
@@ -250,6 +252,28 @@ describe('returning customer context (REGRESO)', () => {
     expect(systemPrompt()).not.toContain('frenos=transporte');
     expect(systemPrompt()).toContain('(ya pasó)');
     expect(systemPrompt()).toContain('última pregunta nuestra: "¿Qué fecha les sirve?"');
+  });
+
+  it('never hands back a past date the old question named (2.7.0: "¿Seguimos con el 24 de octubre?" in December)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-08T15:00:00Z'));
+    const phone = '573009990014';
+    seedReturning(phone, 30 * DAY_MS, 'Para 2 personas queda en $1.000.000 COP. ¿Seguimos con el 24 de octubre?');
+    repos.conversation.upsert(phone, {
+      collected_plan: CORE, collected_people: 2,
+      collected_date: '24 de octubre', date_status: 'selected',
+      price_given_at: new Date(Date.now() - 30 * DAY_MS).toISOString(),
+    });
+    // Chosen in September, so the canonicalizer stored October 2026.
+    db.prepare('UPDATE conversations SET collected_date_canon_year = 2026 WHERE customer_phone = ?').run(phone);
+
+    await processMessage({ repos, customerPhone: phone, message: 'Hola, sigo interesada' });
+    vi.useRealTimers();
+
+    const regreso = systemPrompt().split('\n').find(line => line.startsWith('REGRESO:')) ?? '';
+    expect(regreso).toContain('(ya pasó) — no la ofrezcas');
+    expect(regreso).not.toContain('¿Seguimos con el 24 de octubre?');
+    expect(regreso).not.toContain('cotización y fecha elegida');
   });
 
   it('names a template as the last contact instead of a question', async () => {

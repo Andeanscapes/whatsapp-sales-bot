@@ -198,6 +198,12 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       so sender and digest agree. Do NOT gate on "the bot's last message was a booking
       question": that lead went silent and stays a dormant, high-value lead, and a
       post-claim check would block it forever and re-claim it every tick.
+    - **In-chat ask** (2026-12): after a post-quote postponement the inbound reply may
+      itself be the permission ask (§PERMISO-EN-CHAT), once per consent session, same
+      validator and marker. It is an inbound reply, not a fourth path. An ignored
+      in-chat ask (no `consent_ask` event row) is released to `unasked` once by
+      `releaseSilentInChatAsks`, spending `deferred_reask_used`, so exactly one 23h
+      ask follows. A proactive ask is never released on silence.
     - The consent ask is scheduled from the **customer's last inbound**, because
       Meta measures the 24h free-form window from their message, not ours. Anchoring
       on our outbound can push the send outside the window.
@@ -913,6 +919,8 @@ columns from the old feature remain in place and are ignored.
 - `... eval:conversations:llm-bot -- --tag release-2.5.1` — runs only the scenarios with that tag (live, same CI env). `--scenario <id>` runs one; a full live pass is the release gate.
 - `npm run eval:conversations:llm-bot` — live LLM quality suite, Spanish (64 `live`-tagged
   scenarios, ~$2.00-2.30 per pass with retries, measured 2026-11-12; `EVAL_MAX_COST_USD` default 3.00). Local default.
+  Since 2026-12 the cost estimate prices prompt-cache hits at their own (peak) rate, so
+  reported pass costs are ~10x lower than these figures; do not compare across that change.
 - `npm run eval:conversations:llm-bot -- --lang en` — live LLM quality suite, English
   pack (`scenarios-en/`, one twin per Spanish scenario: 81, 64 of them `live`; writes
   `artifacts/conversation-eval-llm-bot-en.json`). The paid PR gate runs the named `pr` pack from
@@ -1080,6 +1088,31 @@ without having seen a real exit code.
   recommended preset does not flag national-format phone numbers, so neither
   `npx secretlint` nor `no-real-phone-numbers.test.ts` (working tree only) will
   catch it.
+- **The line assignment is sticky and no command erases it.** `clearHandoff` (used by
+  `/stopbot`, `/stopall`, `/returnbot` and the post-handoff soft close) clears only
+  `handed_off_at` and the mode. Erasing the assignment left every taken-over lead
+  unbookable: production 2026-12, 29 alerts assigned a line and 4 kept it, and no booking
+  was recorded after 2026-08-21. `/booking` restores a missing line through `assignLine`
+  (same hashed line), lets the owner chat book any lead like `/chat`, and accepts the
+  payment day (`/booking <tel> AAAA-MM-DD`). `/bookcandidates` (owner, read-only) lists
+  unbooked leads with a payment signal; it never books.
+- **A bridged lead is never lost after the bridge closes.** `bridgeSession.close()`
+  records `last_bridge_chat`; for `BRIDGE_NOTICE_WINDOW_HOURS` that chat hears each
+  customer message while the bot replies, a `human_only` lead always reaches someone, and
+  the daily alert dedupe restarts at the close. "Sí" to the bot's availability offer and a
+  receipt photo page the team. Notices and alerts only: none writes to the customer.
+- **The arrival night is catalog data on the plans that list it** (owner 2026-12: every
+  Chivor plan, no Coscuez). 1 person 110.000, 2 people 180.000, +110.000 per extra
+  person, deposit on the plan only: all in `sites.chivor.addons.arrival_night`. Offered
+  once with its price on arrival friction, never in the opener, never called "3D/2N" or
+  "3 días"; added to QUOTE LOCK only once accepted. Live CI-env evals (5 scenarios, ES+EN)
+  pass only against the fixture: the local `.env.dev` reads the CDN feed, which needs the
+  catalog published first.
+- **Every traveller pays a full spot, children included** (owner rule 2026-12). The fact
+  lives in catalog `agePolicy.notes`; a child announced after the group was stored joins
+  it (`contextAwareExtract`), a reply giving anyone a free spot is a quote mismatch
+  (`quote-guard`, invariant 18 retry-then-block), and a child under the catalog minimum
+  age raises `child_under_minimum_age`. Live 2026-12-13 a 4-year-old was quoted as free.
 - **Any command that writes to a customer goes through `sendBridgeReply` /
   `sendBridgeMedia`.** They are the only senders that enforce pause, opt-out and the
   24h service window *and* persist the outbound. `/send` in single-line mode used a

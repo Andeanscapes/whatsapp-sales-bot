@@ -187,8 +187,8 @@ describe('DeepSeekLlmClient', () => {
 
     expect(result?.turn.reply).toBe(plainReply);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(onAttempt).toHaveBeenNthCalledWith(1, { tokens: { prompt: 10, completion: 5 }, success: false });
-    expect(onAttempt).toHaveBeenNthCalledWith(2, { tokens: { prompt: 10, completion: 5 }, success: true });
+    expect(onAttempt).toHaveBeenNthCalledWith(1, { tokens: { prompt: 10, completion: 5, cached: 0 }, success: false });
+    expect(onAttempt).toHaveBeenNthCalledWith(2, { tokens: { prompt: 10, completion: 5, cached: 0 }, success: true });
     const body0 = requestBody(fetchMock, 0);
     const body1 = requestBody(fetchMock, 1);
     expect(body0.response_format).toBeUndefined();
@@ -233,7 +233,7 @@ describe('DeepSeekLlmClient', () => {
     expect(result?.turn.reply).toBe('Respuesta completa y segura.');
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(onAttempt).toHaveBeenNthCalledWith(1, {
-      tokens: { prompt: 10, completion: 800 },
+      tokens: { prompt: 10, completion: 800, cached: 0 },
       success: false,
     });
   });
@@ -276,7 +276,7 @@ describe('DeepSeekLlmClient', () => {
     expect(result?.turn.lead.intent).toBe('curious');
     expect(result?.turn.lead.score_delta).toBe(0);
     expect(result?.turn.img).toBe(false);
-    expect(result?.tokens).toEqual({ prompt: 10, completion: 5 });
+    expect(result?.tokens).toEqual({ prompt: 10, completion: 5, cached: 0 });
   });
 });
 

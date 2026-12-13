@@ -61,6 +61,20 @@ describe('/followupstatus', () => {
     expect(output).toContain("suscripcion en 'pending'");
   });
 
+  it('labels a pending ask as in-chat or scheduled by its own message id', async () => {
+    repos.conversation.upsert(PHONE, { language: 'es', collected_people: 2 });
+    repos.followupSubscription.ensureExists(PHONE);
+    repos.followupSubscription.markAsked(PHONE, 'wamid.inchat');
+    expect(await run()).toContain('origen de la pregunta: en chat');
+
+    // Older than the capped event list: the lookup is by id, not by the listed rows.
+    const askId = repos.followupSubscriptionEvent.ensureExists(PHONE, 'consent_ask', 'c1', new Date().toISOString());
+    repos.followupSubscriptionEvent.markAccepted(askId, 'wamid.proactive');
+    for (let i = 0; i < 10; i += 1) repos.followupSubscriptionEvent.ensureExists(PHONE, 'recurring', `c1-r${i + 1}`, new Date().toISOString());
+    repos.followupSubscription.markAsked(PHONE, 'wamid.proactive');
+    expect(await run()).toContain('origen de la pregunta: programada (23h)');
+  });
+
   it('reports no blockers for a qualified unasked lead', async () => {
     repos.conversation.upsert(PHONE, { language: 'es', collected_people: 2 });
     repos.followupSubscription.ensureExists(PHONE);

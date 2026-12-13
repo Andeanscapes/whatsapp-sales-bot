@@ -1,6 +1,6 @@
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
-import { type LlmClient, type LlmClientInput, type LlmTurn, type LlmResult } from './llm-client.js';
+import { type LlmClient, type LlmClientInput, type LlmTurn, type LlmResult, type LlmTokens } from './llm-client.js';
 import { requestDeepSeekCompletion } from './deepseek-completion.js';
 
 const DEEPSEEK_FETCH_TIMEOUT_MS = 30_000;
@@ -76,7 +76,7 @@ export class DeepSeekLlmClient implements LlmClient {
     return null;
   }
 
-  private async callApi(input: LlmClientInput): Promise<{ turn: LlmTurn | null; tokens: { prompt: number; completion: number } } | null> {
+  private async callApi(input: LlmClientInput): Promise<{ turn: LlmTurn | null; tokens: LlmTokens } | null> {
     const messages: Array<{ role: string; content: string }> = [
       { role: 'system', content: input.systemPrompt },
     ];
@@ -96,7 +96,7 @@ export class DeepSeekLlmClient implements LlmClient {
     });
     if (!result) return null;
 
-    const tokens = { prompt: result.promptTokens, completion: result.completionTokens };
+    const tokens: LlmTokens = { prompt: result.promptTokens, completion: result.completionTokens, cached: result.cachedPromptTokens ?? 0 };
     if ((result.cachedPromptTokens ?? 0) > 0) logger.info({ cached: result.cachedPromptTokens, prompt: result.promptTokens }, '[LLM] prompt cache hit');
 
     if (result.finishReason === 'length') {

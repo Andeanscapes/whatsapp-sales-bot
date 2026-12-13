@@ -68,7 +68,7 @@ describe('lead analyzer', () => {
     });
 
     expect(result).toBeNull();
-    expect(onAttempt).toHaveBeenCalledWith({ tokens: { prompt: 40, completion: 7 }, success: false });
+    expect(onAttempt).toHaveBeenCalledWith({ tokens: { prompt: 40, completion: 7, cached: 0 }, success: false });
   });
 
   it('instructs the analyzer not to rescore persisted group breakdown fields', async () => {

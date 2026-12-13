@@ -43,7 +43,7 @@ function checkPricingRules(experiences: ValidatedExperiences): string[] {
 }
 
 /**
- * An addon with neither `pp` nor `price` renders as a priceless line the bot cannot
+ * An addon with neither `pp`, `price` nor `pricing` renders as a priceless line the bot cannot
  * quote. That is never intentional and is easy to introduce by hand-editing the feed,
  * so fail loudly instead of shipping a silently unquotable extra.
  */
@@ -52,8 +52,8 @@ function checkAddonPrices(experiences: ValidatedExperiences): string[] {
   for (const [expId, exp] of Object.entries(experiences)) {
     for (const [siteId, site] of Object.entries(exp.sites)) {
       for (const [addonId, addon] of Object.entries(site.addons)) {
-        if (addon.pp == null && addon.price == null) {
-          failures.push(`   ${expId}.${siteId}.${addonId}: addon has neither "pp" nor "price"`);
+        if (addon.pp == null && addon.price == null && addon.pricing == null) {
+          failures.push(`   ${expId}.${siteId}.${addonId}: addon has neither "pp", "price" nor "pricing"`);
         }
       }
     }
