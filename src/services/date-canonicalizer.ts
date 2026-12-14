@@ -70,3 +70,49 @@ export function canonicalizeDateText(text: string, now: Date = new Date()): Cano
 
   return { year, month, day };
 }
+
+const DAY_TOKEN = String.raw`(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?`;
+const DAY_LIST = String.raw`${DAY_TOKEN}(?:\s*(?:,|y|o|al|a|-|and|or|to)\s*(?:el\s+|the\s+)?${DAY_TOKEN})*`;
+// "26 dic", "9 ene.", "Jan 16": only after (or, in English, before) a day number.
+const MONTH_ABBREVIATIONS: Record<string, number> = {
+  // No "mar": "vamos 2 a mar del plata" is not a date.
+  ene: 1, feb: 2, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, sept: 9, set: 9, oct: 10, nov: 11, dic: 12,
+  jan: 1, apr: 4, aug: 8, dec: 12,
+};
+const ABBREVIATION_PATTERN = Object.keys(MONTH_ABBREVIATIONS).sort((a, b) => b.length - a.length).join('|');
+const ANY_MONTH = String.raw`(?:${MONTH_PATTERN})\b|(?:${ABBREVIATION_PATTERN})\b\.?`;
+const DAY_THEN_MONTH = new RegExp(String.raw`\b(${DAY_LIST})\s+(?:de\s+|of\s+)?(${ANY_MONTH})(?:\s+(?:de\s+)?(20\d{2}))?`, 'gi');
+const MONTH_THEN_DAY = new RegExp(String.raw`\b(${MONTHS_EN.join('|')}|jan|feb|apr|jun|jul|aug|sept?|oct|nov|dec)\.?\s+(?:the\s+)?(${DAY_LIST})\b(?:,?\s+(20\d{2}))?`, 'gi');
+
+function monthFromToken(token: string): number {
+  const norm = token.toLowerCase().replace(/\.$/, '');
+  return MONTH_ABBREVIATIONS[norm] ?? monthNumber(norm);
+}
+
+/**
+ * Every concrete future day the text names with its month ("26 y 27 de diciembre",
+ * "el 12 de diciembre", "January 9th and 16th"), as ISO dates. Month-only text and
+ * days without a month return nothing; a passed day without a year rolls to next year,
+ * like `canonicalizeDateText`.
+ */
+export function extractRequestedDayDates(text: string, now: Date = new Date()): string[] {
+  if (!text) return [];
+  const norm = text.toLowerCase();
+  const bogotaNow = getBogotaCalendarDate(now);
+  const dates = new Set<string>();
+  const add = (dayList: string, monthToken: string, yearToken: string | undefined): void => {
+    const month = monthFromToken(monthToken);
+    if (month < 1) return;
+    for (const dayMatch of dayList.matchAll(/\d{1,2}/g)) {
+      const day = Number(dayMatch[0]);
+      const passed = month < bogotaNow.month || (month === bogotaNow.month && day < bogotaNow.day);
+      const year = yearToken ? Number(yearToken) : bogotaNow.year + Number(passed);
+      if (year < bogotaNow.year || (year === bogotaNow.year && passed)) continue;
+      if (day < 1 || day > daysInMonth(year, month)) continue;
+      dates.add(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
+    }
+  };
+  for (const match of norm.matchAll(DAY_THEN_MONTH)) add(match[1], match[2], match[3]);
+  for (const match of norm.matchAll(MONTH_THEN_DAY)) add(match[2], match[1], match[3]);
+  return [...dates].sort();
+}

@@ -980,9 +980,13 @@ After a bridge closes, `bridgeSession.close()` records `last_bridge_chat` and
 while the bot replies (`notifyAssignedLineIfDormant`: the assigned bridge line first, then
 that chat). A `human_only` lead's message always reaches someone (owner as last resort).
 The daily alert dedupe restarts at `last_bridge_closed_at`. A short "sí" to the bot's own
-availability offer ("¿Les reviso cupo…?") enters `human_pending` with an alert even
-without name or transport, and a photo after payment data (or captioned as a payment)
-raises `payment_receipt`. All of these notify only: none writes to the customer.
+availability offer ("¿Les reviso cupo…?", "¿Quieres que les revise esas fechas?") enters
+`human_pending` with an alert even without a quote, name or transport, and a photo after
+payment data (or captioned as a payment) raises `payment_receipt`. A request for a concrete
+day no site publishes, and any reply promising that the team validates the customer's date
+(`promisesTeamValidation`), also enter `human_pending` with a `reservation_handoff` alert;
+the alert marks an unpublished date as "Fecha NO publicada". All of these notify only: none
+writes to the customer.
 
 Guards on bridge sends:
 

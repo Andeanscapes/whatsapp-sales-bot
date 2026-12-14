@@ -399,6 +399,14 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       others go first with their feed caption, each with its own 72h claim. Objection
       turns keep their single-alternative rule, a bot comparison nobody asked for ships
       none, and the stored plan is unchanged.
+      **The engine decides the card; the webhook never falls back to the stored plan**
+      (2026-12-14). `selectCardPlans` returns `cardPlanIds`: objection alternative > asked
+      comparison > plan question > the stored plan when the reply prices it > the single plan
+      the reply prices when the customer asked the price, named its site, or has no plan yet >
+      the stored plan when the reply prices no plan (deposit/balance) > none. The webhook used
+      `quotedPlanId ?? storedPlan`, so an unasked upsell shipped the stored plan's card under
+      the other plan's price, and a quote to a lead with no stored plan shipped nothing. A
+      comparison the scoped lookup misses is retried with the one site the reply names.
       **A plan with no card of its own ships no card.** `selectPlanImage` once fell back
       to the feed's first card, so a Coscuez PRIME quote shipped the Chivor CORE card.
       The card is exact-match only (`findPlanBrochureImage`); the reply goes as text.
@@ -700,6 +708,11 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       card stores an **empty body** (it names a third party) and a `location` stores its
       label only, never raw coordinates. A caption-less type reaches an agent as a typed
       notice, never through the plain text relay, which would render an empty bubble.
+      A voice note, photo, video, location or contact card from a lead the bot is handling
+      (no bridge, no handoff) is relayed to the assigned line, else the owner, at most once an
+      hour per customer (`notifyBotModeMedia`, ledger type `customer_media_notice`). The
+      unanswered-inbound watchdog reads text only. Stickers are reactions and stay silent.
+      Notice only: nothing is written to the customer.
       Asymmetry to keep in mind: a 👍 **reaction** is dropped to protect the recurring
       template's dormancy check, but a 👍 **sticker** is a real inbound and is stored, so
       it does advance that check.
@@ -764,6 +777,9 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       parejas") gets its own QUOTE LOCK and is never stored; a declared change ("al final
       somos 4") replaces the group and, through `quote_key`, re-opens QUOTE LOCK.
     - The local 4x4 every plan includes is never the Bogotá vehicle.
+    - A sentence that binds only one traveller never carries a couple figure (couple total or
+      half-couple rate). Live 2026-12-13 "Para 1 persona … CORE en $950.000" passed because
+      couple totals were allowed in every sentence.
     - `/payment` never re-sends a pending link that no longer matches the current quote.
 
 ## Implementation phases (do in order)
@@ -1101,6 +1117,25 @@ without having seen a real exit code.
   customer message while the bot replies, a `human_only` lead always reaches someone, and
   the daily alert dedupe restarts at the close. "Sí" to the bot's availability offer and a
   receipt photo page the team. Notices and alerts only: none writes to the customer.
+- **A promise to validate with the team is always backed by the bridge** (owner 2026-12-14).
+  Live 2026-12-13 a couple asked for "26 y 27 de diciembre" (unpublished); the bot wrote
+  "Quedo validando… con el equipo" four times and nobody was paged: the date-check path
+  needed a quote, a stored plan and a published day. Two triggers now enter `human_pending`
+  and page the assigned line with `reservation_handoff`: (1) the customer names concrete
+  future days none of which the site publishes (`findUnpublishedRequestedDates`; no quote,
+  plan or group needed; `availabilityRequest.published = false`; prompt cue `FECHA NO
+  PUBLICADA`), and (2) any sent reply that promises the team is validating the customer's
+  date (`promisesTeamValidation`, applied in `processMessage` to every engine path, fixed
+  fallbacks included). (2) changes state and the alert only, never the reply (invariant 8),
+  skips leads a human already holds, and keeps an alert type the turn already raised.
+  Offers ("¿Quieres que la revise?") and process lines naming no date ("el equipo valida el
+  cupo de la que elijan") are not promises; never widen the detector to them, or every
+  date list pages an agent. Score is not raised by (2), so it does not emit a Meta
+  `QualifiedLead` by itself. The same incident stored no plan for "Prime" because the C01
+  opener named Chivor without a "?": `adOpenerSite` resolves a bare plan answer from a
+  marked opener naming one site, in `contextAwareExtract` plan detection only. It never feeds
+  `resolveSiteContext`/`conversationSiteId`, so the opener cues stay "group first,
+  destination second"; never route the prompt on it without an owner decision.
 - **Meta conversion events are reporting, not messaging** (`meta-conversions.ts`, off unless
   `META_CAPI_ENABLED`). `QualifiedLead` fires only for a commercial handoff
   (`hot_lead` / `reservation_handoff` with score >= `BRIDGE_SCORE_THRESHOLD`); ops alerts and

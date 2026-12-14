@@ -836,7 +836,10 @@
                 "esencial",
                 "essential",
                 "solo una mina",
-                "una sola mina"
+                "una sola mina",
+                "recomendado",
+                "el recomendado",
+                "la recomendada"
               ],
               "includedAddonIds": [],
               "reels": [
@@ -844,6 +847,9 @@
                   "url": "https://www.instagram.com/p/DTNu3O4Efj4/",
                   "description": "Como se vive la experiencia en Chivor, con noche en la Hacienda El Recuerdo."
                 }
+              ],
+              "notIncludedUnlessConfirmed": [
+                "Acompanamiento para compra de esmeraldas: solo en BASIC"
               ]
             },
             "prime_2d1n_chivor": {
@@ -919,7 +925,12 @@
                 "vivir las dos",
                 "la de cabalgata",
                 "mas completo",
-                "most complete"
+                "most complete",
+                "completa",
+                "la completa",
+                "el completo",
+                "cabalgata",
+                "con cabalgata"
               ],
               "includedAddonIds": [
                 "horseback_riding"
@@ -929,6 +940,9 @@
                   "url": "https://www.instagram.com/p/DTNu3O4Efj4/",
                   "description": "Como se vive la experiencia en Chivor, con noche en la Hacienda El Recuerdo. En PRIME, ademas, son dos minas guiadas y cabalgata hasta la segunda mina."
                 }
+              ],
+              "notIncludedUnlessConfirmed": [
+                "Acompanamiento para compra de esmeraldas: solo en BASIC"
               ]
             }
           },
@@ -1680,7 +1694,10 @@
                 "core coscues",
                 "core borbur",
                 "esencial",
-                "essential"
+                "essential",
+                "recomendado",
+                "el recomendado",
+                "la recomendada"
               ],
               "includedAddonIds": []
             },
@@ -1768,7 +1785,10 @@
                 "mas completa",
                 "mas completo",
                 "la mas completa",
-                "most complete"
+                "most complete",
+                "completa",
+                "la completa",
+                "el completo"
               ],
               "includedAddonIds": []
             }

@@ -1008,3 +1008,22 @@ context: Opt-out phrasing is compliance-sensitive. Keep the rule owner-visible: 
 - Change: `arrival_night` add-on on every Chivor plan (1 = 110.000, 2 = 180.000, +110.000 per extra, deposit on the plan only), offered once with its price on arrival friction or a "3 días / 2 noches" question, never in the opener, accepted state stored, QUOTE LOCK line + total with the night.
 - Tests: 5 new scenarios ES+EN at 100 with the CI env (fixture catalog); the first runs failed on the local env only because it reads the CDN feed. Two prompt misses fixed: the offer is now mandatory in the cue, and a first inbound with a stored plan is past the opener. Regression `group-of-5-math`, `group-then-plan-quote`, `date-pick-price-then-close-T3b` at 100.
 - Baseline for the release: 2/2 December bookings used it; compare booking rate of chats with arrival friction before and after.
+
+## 2026-12-14 — Team-validation promises always open the bridge
+
+- Observed: live 2026-12-13 a C01 couple chose PRIME and asked for "26 y 27 de diciembre" (unpublished). The bot replied "el equipo puede validar…" and then "Quedo validando… con el equipo" four times; nobody was paged until the owner read the chat. Export 2026-11-14 → 12-14: 32 of 89 leads that picked a plan by name had no stored plan.
+- Root causes: (1) the date-check alert required a quote, a stored plan, the group and a published day, so an unpublished date had no path at all; (2) "Prime" stored no plan because the C01 opener naming Chivor had no "?" and was not a site choice, so `detectPlan` saw two sites. This closes the 2026-08-20 entry ("no guard for a reply that promises human handling").
+- Change (engine, no skill text): an unpublished concrete day opens the bridge (`findUnpublishedRequestedDates`, cue `FECHA NO PUBLICADA`); any reply promising team validation opens it too (`promisesTeamValidation` in `processMessage`, state + alert only, reply untouched); the cupo-offer yes no longer needs a quote and accepts "Sería ese fin de semana" / "¿Quieres que les revise esas fechas?"; a marked ad opener naming one site resolves a bare plan answer (`adOpenerSite`, plan detection in `contextAwareExtract` only). It deliberately does not feed `resolveSiteContext`: the opener cues (group first, destination second, owner 2026-11-12/16) stay unchanged, and a site named only by the bot never stores a plan. A confirmation that names the dates to refuse them ("Esas fechas no nos sirven") is not an acceptance.
+- Scenario `unpublished-date-bridge` (ES + EN, live). Unit tests in `team-validation-bridge.test.ts`.
+- Not a promise, by design: offers ("¿Quieres que la revise?"), and process lines with no date ("el equipo valida el cupo de la que elijan", "once the team confirms availability"). The detector skips question sentences and needs a first-person follow-up for "apenas el equipo confirme".
+
+## 2026-12-14 — Pre-release fixes from the 2.8.x export
+
+- Quote guard: a one-traveller sentence accepted the couple total ("Para 1 persona … CORE en $950.000"; solo is $620.000). Couple figures are now excluded when the sentence binds only one person (invariant 18).
+- Bridge rule gaps found the same day: "26 dic" (month abbreviations, no "mar") and "El 26 lo confirma el equipo" (reversed order) now count.
+- The unanswered-inbound watchdog reads text only. `notifyBotModeMedia` relays bot-mode voice notes to the assigned line or owner, once an hour.
+- "puedo comunicarme con un humano" / "Quedo atenta para una llamada" now raise `call_requested`; "El costo es elevado" is a price objection.
+- Plan cards: the webhook showed `quotedPlanId ?? storedPlan`, so an upsell carried the stored plan's card and a quote to a lead with no stored plan carried none. `selectCardPlans` now decides (`cardPlanIds`), with the other-site comparison retry. Plan choice: catalog aliases ("completa", "cabalgata", "recomendado") and ordinals ("la segunda") read against our own listed order. "una mina" stays out: Chivor BASIC is also one mine.
+- Catalog: Chivor CORE/PRIME state that emerald-purchase accompaniment is BASIC-only (the bot claimed it for PRIME). Publish after the bot deploy.
+- Not changed, needs a decision: a price turn that also pages the team still ships no card (`outputPriceJustGiven` is false on handoff turns).
+- Scenario `plan-choice-tier-word-stores-plan` (ES + EN). Unit tests: `plan-card-selection`, `bot-mode-media-notice`, `bridge-alert-signals`, `quote-guard`, `team-validation-bridge`.

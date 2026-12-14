@@ -1,7 +1,7 @@
 {
   "name": "Andean Scapes English conversation pack (twins of the Spanish pack)",
   "version": "2026-11-12-en-curated-language-switch-returning-two-destinations+release-2.5.1-marker-destination+p0-quote-2026-11-26",
-  "totalTests": 103,
+  "totalTests": 105,
   "scenarioIds": [
     "ad-info-pareja-core-quote",
     "ad-info-then-group-asks-plan",
@@ -67,6 +67,7 @@
     "partner-pause-reschedule-offer",
     "pet-in-mine-objection-close",
     "pickup-bogota-assumed",
+    "plan-choice-tier-word-stores-plan",
     "plan-selection-gallery",
     "plan-switch-brochure",
     "price-asked-first",
@@ -103,6 +104,7 @@
     "two-destinations-moto-interest",
     "two-doubts-then-cupo-offer",
     "two-plan-narrow-quotes-both",
+    "unpublished-date-bridge",
     "vacation-motive-discovery-baredate",
     "video-request-links",
     "where-is-chivor-region"
