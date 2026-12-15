@@ -13,6 +13,17 @@ export interface MergedQualification {
   mascota?: unknown;
 }
 
+/**
+ * A date the team must check. `published: false` is a day no site publishes (the customer
+ * asked for it, or the bot promised to validate it); plan and site may still be unknown.
+ */
+export interface AvailabilityRequest {
+  planId?: string;
+  siteId?: string;
+  date: string;
+  published: boolean;
+}
+
 export interface ProcessMessageInput {
   repos: Repositories;
   customerPhone: string;
@@ -41,7 +52,9 @@ export interface ProcessMessageOutput {
   usedAi: boolean;
   shouldAlertOwner: boolean;
   ownerAlertType?: string;
-  availabilityRequest?: { planId: string; date: string };
+  availabilityRequest?: AvailabilityRequest;
+  /** The reply told the customer the team is validating their date; the bridge was opened for it. */
+  teamValidationPromised?: boolean;
   shouldSendImage: boolean;
   /** First reply of a new conversation: the webhook sends media.ownerImage with `reply` as its caption. */
   shouldSendOwnerImage: boolean;
@@ -84,6 +97,12 @@ export interface ProcessMessageOutput {
    * the last one carrying the reply. Empty/absent on single-plan and objection turns.
    */
   comparedPlanIds?: string[];
+  /**
+   * The plan cards this turn may show, in send order (`selectCardPlans`). Always set on an
+   * LLM turn: a card shows a plan the reply prices, never another one. Absent only on
+   * engine early returns, which never show a card.
+   */
+  cardPlanIds?: string[];
   /** Price objection turn: only a uniquely quoted alternative may show a plan card. */
   priceObjectionThisTurn?: boolean;
   /**

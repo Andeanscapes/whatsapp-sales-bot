@@ -468,6 +468,18 @@ export function resolveSiteContext(
   return undefined;
 }
 
+/**
+ * The one site an ad opener names ("C01 … quiero saber cómo es el fin de semana en la mina de
+ * Chivor"). Plan detection only: it resolves a bare "Prime" when no plan is stored. It is not a
+ * destination choice and never feeds `resolveSiteContext`, so the opener cues (group first,
+ * destination second) are unchanged. Live 2026-12-13 "Prime" stored no plan without it, so no
+ * quote was locked and the date check never reached the team.
+ */
+export function adOpenerSite(experience: ActiveExperience, inboundBodies: readonly string[]): string | undefined {
+  const opener = inboundBodies.find(body => parseEntryMarker(body) !== null);
+  return opener ? detectSite(opener, experience) ?? undefined : undefined;
+}
+
 /** Whole-word phrase match against an already normalized message. */
 function phraseMatcher(normalizedMessage: string): (value: string) => boolean {
   const words = normalizedMessage.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -538,8 +550,36 @@ const BARE_PLAN_CHOICE = new RegExp(
   '(?:^|\\b(?:quiero|queremos|me quedo con|nos quedamos con|vamos con|voy con|prefiero|preferimos|elijo|elegimos|tomamos|tomo|dale|si|ok)\\s+(?:con\\s+)?)'
   + '(?:ese|esa)(?:\\s+(?:entonces|pues|mismo|misma|porfa|por favor))*$',
 );
+// "La segunda" to "la esencial, con una mina, o la más completa, con dos minas" (live
+// 2026-12-12): the ordinal picks a plan by the order our own message listed them.
+const ORDINAL_PLAN_CHOICE = /^(?:(?:si|ok|dale|quiero|queremos|me quedo con|nos quedamos con|vamos con|prefiero)\s+)?(?:la|el)\s+(primera|primero|segunda|segundo|tercera|tercero)(?:\s+(?:opcion|plan|entonces|pues|porfa|por favor))*$/;
+const ORDINAL_INDEX: Record<string, number> = { primera: 0, primero: 0, segunda: 1, segundo: 1, tercera: 2, tercero: 2 };
+const PLAN_LIST_QUESTION = /^cual (?:plan\b|opcion\b|(?:de (?:los|las) dos )?(?:(?:te|les) )?(?:llama|gusta|suena|interesa|prefier|eligen|escogen|quieren))/;
+const OTHER_CHOICE = /\b(?:fechas?|dias?|salidas?|fin de semana|horas?|transporte|destinos?)\b|\b\d{1,2}\b/;
 // "no quiero esa" names the plan it refuses; a refusal is never a selection.
 const PLAN_REFERENCE_NEGATION = /\b(?:no|tampoco|ni|nunca)\b/;
+
+/** Plans of `plans` in the order `text` first names them (name or selection alias). */
+function plansInMentionOrder(text: string, plans: ActiveExperience['plans']): string[] {
+  const words = normalizeText(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const firstIndex = (phrase: string): number => {
+    const tokens = normalizeText(phrase).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (tokens.length === 0) return -1;
+    return words.findIndex((_, index) => tokens.every((token, offset) => words[index + offset] === token));
+  };
+  return plans
+    .map(plan => ({
+      id: plan.id,
+      at: Math.min(...[shortPlanName(plan.name), ...(plan.selectionAliases ?? [])].map(firstIndex).filter(index => index >= 0), Number.POSITIVE_INFINITY),
+    }))
+    .filter(entry => Number.isFinite(entry.at))
+    .sort((a, b) => a.at - b.at)
+    .map(entry => entry.id);
+}
+
+function shortPlanName(name: string): string {
+  return name.split(' — ')[0].trim();
+}
 
 /**
  * True when the message chooses a plan by reference. Also used by the history scan,
@@ -548,7 +588,8 @@ const PLAN_REFERENCE_NEGATION = /\b(?:no|tampoco|ni|nunca)\b/;
 export function isPlanReference(message: string): boolean {
   const norm = normalizeText(message);
   if (PLAN_REFERENCE_NEGATION.test(norm)) return false;
-  return OTHER_PLAN_REFERENCE.test(norm) || THAT_PLAN_NOUN_REFERENCE.test(norm) || BARE_PLAN_CHOICE.test(norm);
+  return OTHER_PLAN_REFERENCE.test(norm) || THAT_PLAN_NOUN_REFERENCE.test(norm) || BARE_PLAN_CHOICE.test(norm)
+    || ORDINAL_PLAN_CHOICE.test(norm);
 }
 
 /**
@@ -624,8 +665,24 @@ export function resolvePlanReference(
   const question = closingQuestion(lastOutboundText);
   const questionPlan = question ? detectPlan(question, experience, siteId) : null;
   let referenced: string | null = null;
+  const ordinal = ORDINAL_PLAN_CHOICE.exec(norm)?.[1];
   if (THAT_PLAN_NOUN_REFERENCE.test(norm)) referenced = questionPlan ?? detectPlan(lastOutboundText, experience, siteId);
   else if (BARE_PLAN_CHOICE.test(norm)) referenced = questionPlan;
+  else if (ordinal && question) {
+    // Our own list must belong to one site; with several on sale and none known, no choice.
+    const listSiteId = siteId ?? detectSite(lastOutboundText, experience);
+    const sitesOnSale = new Set(getPlans(experience).map(plan => plan.siteId).filter(Boolean));
+    if (listSiteId || sitesOnSale.size <= 1) {
+      const scoped = plans.filter(plan => !listSiteId || plan.siteId === listSiteId);
+      const inQuestion = plansInMentionOrder(question, scoped);
+      const closing = normalizeText(question);
+      if (OTHER_CHOICE.test(closing)) return null;
+      if (inQuestion.length < 2 && !PLAN_LIST_QUESTION.test(closing)) return null;
+      if (!inQuestion.length && /\b\d{1,2}\s+(?:o|y)\s+(?:el\s+)?\d{1,2}\b/.test(lastOutboundText)) return null;
+      const listed = inQuestion.length >= 2 ? inQuestion : plansInMentionOrder(lastOutboundText, scoped);
+      referenced = listed.length >= 2 ? listed[ORDINAL_INDEX[ordinal]] ?? null : null;
+    }
+  }
 
   return referenced && referenced !== currentPlan ? referenced : null;
 }
@@ -706,6 +763,12 @@ export function isDateOptionsRequest(text: string): boolean {
   const norm = normalizeText(text);
   return /^(?:opciones|las disponibles|disponibles|fechas|las fechas)$/.test(norm)
     || /\b(?:revisar opciones|revisando opciones|ver(?: las)? opciones|opciones disponibles|fechas?(?: \w+){0,3} disponibles|prefiero ver|quiero revisar|mirando opciones|viendo opciones|explorando opciones|mostrar(?:me)?(?: las)? (?:opciones|fechas)|muestrame(?: las)? (?:opciones|fechas)|me muestras?(?: las)? (?:opciones|fechas)|si muestra(?: las)? (?:opciones|fechas)|cuentame las opciones|q(?:ue)? opciones|opciones tienes)\b/.test(norm);
+}
+
+export function declinesDate(text: string): boolean {
+  const norm = normalizeText(text);
+  if (!/\b(?:\d{1,2}(?:st|nd|rd|th)?|fechas?|dias?|fin de semana|dates?|days?|weekend)\b/.test(norm)) return false;
+  return /\b(?:no (?:me |nos )?(?:puedo|podemos|sirven?|funcionan?|convienen?|quedan? bien|es posible)|(?:can ?t|cannot|won ?t|do(?:es)?n ?t|do(?:es)? not|will not) (?:make it|go|travel|work|come|attend)|not available)\b/.test(norm);
 }
 
 export function isDateAskQuestion(question: string | null | undefined): boolean {
@@ -889,7 +952,9 @@ export function extractBookingFields(text: string, experience?: ActiveExperience
     fields.collected_people = 2;
   }
 
-  if (soloPattern.test(text) && !fields.collected_people && !ambiguousParty && !mixedAdultsAndChildren) {
+  // “Una sola moto” and “las dos motos o mejor solo en la …” count vehicles, not riders.
+  const partyText = text.replace(/\bsol[oa]\s+(?:motos?|carros?|veh[ií]culos?)\b|\b(?:motos?|carros?)\s+o\s+(?:mejor\s+)?solo\s+en\b/gi, '');
+  if (soloPattern.test(partyText) && !fields.collected_people && !ambiguousParty && !mixedAdultsAndChildren) {
     fields.collected_people = 1;
   }
 
@@ -1154,9 +1219,10 @@ export function contextAwareExtract(message: string, repos: Repositories, phone:
 
   const storedPlan = repos.conversation.getCollectedPlan(phone);
   const chosenSite = experience ? siteChoiceThisTurn(message, lastQuestion, experience) : null;
-  const preferredSiteId = chosenSite ?? (experience ? resolveSiteContext(experience, storedPlan, [
-    message, ...repos.message.getLastInboundBodies(phone, 20).map(row => row.body ?? ''),
-  ]) : undefined);
+  const inboundBodies = [message, ...repos.message.getLastInboundBodies(phone, 20).map(row => row.body ?? '')];
+  const preferredSiteId = chosenSite ?? (experience
+    ? resolveSiteContext(experience, storedPlan, inboundBodies) ?? (storedPlan ? undefined : adOpenerSite(experience, inboundBodies))
+    : undefined);
   if (experience) delete fields.collected_plan;
   if (experience && storedPlan && chosenSite) {
     const storedPlanObj = getPlans(experience).find(p => p.id === storedPlan);
@@ -1281,7 +1347,7 @@ export function reconstructFromHistory(repos: Repositories, phone: string, curre
     }
     if (need.nombre && extracted.collected_name) { fields.nombre = extracted.collected_name; need.nombre = false; }
     if (need.personas && extracted.collected_people) { fields.personas = extracted.collected_people; need.personas = false; }
-    if (need.fecha && extracted.collected_date) { fields.fecha = extracted.collected_date; need.fecha = false; }
+    if (need.fecha && extracted.collected_date && !declinesDate(row.body)) { fields.fecha = extracted.collected_date; need.fecha = false; }
     if (need.transporte && extracted.collected_transport_need) { fields.transporte = extracted.collected_transport_need; need.transporte = false; }
     if (need.mascota && extracted.collected_pet) { fields.mascota = extracted.collected_pet; need.mascota = false; }
     if (need.adultos && typeof extracted.collected_adults === 'number') { fields.adultos = extracted.collected_adults; need.adultos = false; }
@@ -1421,7 +1487,7 @@ const COP_AMOUNT = /(?:\$\s*|COP\s*)?(\d{1,3}(?:[.,']\d{3})+|\d{6,})(?:\s*(?:COP
  */
 const COP_SPOKEN = /\b(\d{1,3}(?:[.,]\d{1,3})?)\s*[Mm]ill(?:ones|[oó]n|ions?)(?:\s+(?:y\s+)?(\d{1,3})\s*mil\b)?|\$\s*(\d{1,3}(?:[.,]\d{1,3})?)\s*M\b|\b(\d{2,3})\s*mil\b|\$\s*(\d{2,3})\s*[kK]\b/g;
 
-export function extractCopAmounts(reply: string): number[] {
+function copFigures(reply: string) {
   const found: Array<{ start: number; end: number; amount: number }> = [];
   for (const match of reply.matchAll(COP_SPOKEN)) {
     const [, millions, thousandsAfter, dollarMillions, thousands, kilo] = match;
@@ -1440,8 +1506,23 @@ export function extractCopAmounts(reply: string): number[] {
   }
   return found
     .sort((a, b) => a.start - b.start)
-    .map(entry => entry.amount)
-    .filter(amount => Number.isFinite(amount) && amount >= 100_000);
+    .filter(({ amount }) => Number.isFinite(amount) && amount >= 100_000);
+}
+
+export function extractCopAmounts(reply: string): number[] {
+  return copFigures(reply).map(entry => entry.amount);
+}
+
+/** Keep every figure for the safety guard, but never match a vehicle or extra to a plan card. */
+export function planQuoteAmounts(reply: string): number[] {
+  const figures = copFigures(reply);
+  return figures.filter(({ start, end }, index) => {
+    const before = reply.slice(figures[index - 1]?.end ?? 0, start).split(/[.!?;\n]/).at(-1) ?? '';
+    const after = normalizeText(reply.slice(end, figures[index + 1]?.start));
+    if (/^(?:por vehiculo|per vehicle|por carro|per car|(?:de|for|por) (?:el |the )?(?:transporte|transportation|transport|traslado|transfer|noche adicional|extra night))\b/.test(after)) return false;
+    const label = normalizeText(before).replace(/\b(?:sin transporte|without transport(?:ation)?)\b/g, '');
+    return !/\b(?:transporte|traslado|transportation|transport|transfer|vehiculo|vehicle|noche (?:adicional|previa|de llegada)|(?:extra|arrival) night|adicional|add on)\b(?!.*\bplan\b)/.test(label);
+  }).map(entry => entry.amount);
 }
 
 /**
@@ -1455,7 +1536,15 @@ export function detectQuotedPlans(
   preferredSiteId?: string | null,
 ): string[] {
   if (!people || people < 1) return [];
-  const amounts = extractCopAmounts(reply);
+  return matchPlanTotals(planQuoteAmounts(reply), experience, people, preferredSiteId);
+}
+
+export function matchPlanTotals(
+  amounts: number[],
+  experience: ActiveExperience,
+  people: number,
+  preferredSiteId?: string | null,
+): string[] {
   if (amounts.length === 0) return [];
   return getPlans(experience)
     .filter(plan => !preferredSiteId || plan.siteId === preferredSiteId)

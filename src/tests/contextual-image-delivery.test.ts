@@ -209,7 +209,7 @@ describe('contextual image delivery', () => {
   it('puts the reply on the plan card on a price turn, as a single message', async () => {
     const phone = '573001110007';
     repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
-    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true }));
+    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'] }));
 
     await inbound(phone, 'wamid-ctx-7');
 
@@ -227,7 +227,7 @@ describe('contextual image delivery', () => {
     const reply = 'La PRIME para ustedes dos queda en $1.840.000. ¿Con cuál se quedan?';
     repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
     processMessageMock.mockResolvedValue(baseResult({
-      reply, priceJustGiven: true, quotedPlanId: 'prime_2d1n_chivor',
+      reply, priceJustGiven: true, cardPlanIds: ['prime_2d1n_chivor'],
     }));
 
     await inbound(phone, 'wamid-quoted-plan-card');
@@ -240,11 +240,36 @@ describe('contextual image delivery', () => {
     expect(repos.conversation.getCollectedPlan(phone)).toBe('core_2d1n_chivor');
   });
 
+  it('cardPlanIds is the only card source: an empty list ships the reply as text, never the stored plan card', async () => {
+    const phone = '573001110041';
+    const reply = 'Si quieren algo más completo, PRIME para 2 queda en $1.700.000. ¿Les cuento?';
+    repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
+    processMessageMock.mockResolvedValue(baseResult({ reply, priceJustGiven: true, cardPlanIds: [] }));
+
+    await inbound(phone, 'wamid-no-card-upsell');
+
+    await vi.waitFor(() => expect(sendTextMock).toHaveBeenCalledWith(phone, reply));
+    expect(sendImageUrlMock).not.toHaveBeenCalled();
+  });
+
+  it('cardPlanIds picks the card even when it differs from the stored plan', async () => {
+    const phone = '573001110042';
+    const reply = 'Para 2 personas, PRIME queda en $1.700.000. ¿Les reviso cupo?';
+    repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
+    processMessageMock.mockResolvedValue(baseResult({ reply, priceJustGiven: true, cardPlanIds: ['prime_2d1n_chivor'] }));
+
+    await inbound(phone, 'wamid-card-plan-ids');
+
+    await vi.waitFor(() => expect(sendImageUrlMock).toHaveBeenCalledTimes(1));
+    expect(sendImageUrlMock.mock.calls[0]?.[1]).toContain('/chivor/plans/prime/');
+    expect(sendImageUrlMock.mock.calls[0]?.[2]).toBe(reply);
+  });
+
   it('a comparison the customer asked for ships every quoted plan card, the last carrying the reply', async () => {
     const phone = '573001110031';
     const reply = 'Para 1 persona, CORE queda en $620.000 y PRIME en $960.000. ¿Con cuál te vas?';
     processMessageMock.mockResolvedValue(baseResult({
-      reply, priceJustGiven: true, comparedPlanIds: ['core_2d1n_chivor', 'prime_2d1n_chivor'],
+      reply, priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor', 'prime_2d1n_chivor'],
     }));
 
     await inbound(phone, 'wamid-compare-cards');
@@ -266,7 +291,7 @@ describe('contextual image delivery', () => {
     expect(core).toBeDefined();
     repos.mediaSend.recordSend(phone, core!.id);
     processMessageMock.mockResolvedValue(baseResult({
-      reply, priceJustGiven: true, comparedPlanIds: ['core_2d1n_chivor', 'prime_2d1n_chivor'],
+      reply, priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor', 'prime_2d1n_chivor'],
     }));
 
     await inbound(phone, 'wamid-compare-cards-dedupe');
@@ -298,6 +323,7 @@ describe('contextual image delivery', () => {
       reply: 'Listo, quedamos con la esencial. ¿Qué fecha les sirve?',
       priceObjectionThisTurn: true,
       planSwitchedAfterQuote: true,
+      cardPlanIds: ['core_2d1n_coscuez'],
     }));
 
     await inbound(phone, 'wamid-price-objection-switch');
@@ -316,7 +342,7 @@ describe('contextual image delivery', () => {
       reply: 'La opción esencial queda en el total indicado. ¿La comparamos?',
       priceJustGiven: true,
       priceObjectionThisTurn: true,
-      quotedPlanId: 'core_2d1n_coscuez',
+      cardPlanIds: ['core_2d1n_coscuez'],
     }));
 
     await inbound(phone, 'wamid-price-objection-alternative-card');
@@ -338,7 +364,7 @@ describe('contextual image delivery', () => {
   it('sends plain text on a price turn when the stored plan has no card of its own', async () => {
     const phone = '573001110018';
     repos.conversation.upsert(phone, { collected_plan: 'plan_without_card_fixture' });
-    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true }));
+    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true, cardPlanIds: ['plan_without_card_fixture'] }));
 
     await inbound(phone, 'wamid-no-card');
 
@@ -350,7 +376,7 @@ describe('contextual image delivery', () => {
     const phone = '573001110011';
     repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
     env.CONTEXTUAL_IMAGES_PROBABILITY = 0;
-    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true }));
+    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'] }));
 
     await inbound(phone, 'wamid-ctx-11');
 
@@ -362,7 +388,7 @@ describe('contextual image delivery', () => {
     const phone = '573001110008';
     repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
     const longReply = 'a'.repeat(MAX_IMAGE_CAPTION_CHARS + 1);
-    processMessageMock.mockResolvedValue(baseResult({ reply: longReply, priceJustGiven: true }));
+    processMessageMock.mockResolvedValue(baseResult({ reply: longReply, priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'] }));
 
     await inbound(phone, 'wamid-ctx-8');
 
@@ -404,7 +430,7 @@ describe('contextual image delivery', () => {
   it('sends plain text on a price turn when the plan card was already claimed', async () => {
     const phone = '573001110009';
     repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
-    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true }));
+    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'] }));
 
     await inbound(phone, 'wamid-ctx-9a');
     await vi.waitFor(() => expect(sendImageUrlMock).toHaveBeenCalledTimes(1));
@@ -423,7 +449,7 @@ describe('contextual image delivery', () => {
     const primeCard = 'https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/plans/prime/card.png?v=61b11c8f405b';
     processMessageMock.mockImplementationOnce(async () => {
       repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
-      return baseResult({ priceJustGiven: true });
+      return baseResult({ priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'] });
     });
 
     await inbound(phone, 'wamid-ctx-12a');
@@ -432,7 +458,7 @@ describe('contextual image delivery', () => {
 
     processMessageMock.mockImplementationOnce(async () => {
       repos.conversation.upsert(phone, { collected_plan: 'prime_2d1n_chivor' });
-      return baseResult({ priceJustGiven: true });
+      return baseResult({ priceJustGiven: true, cardPlanIds: ['prime_2d1n_chivor'] });
     });
 
     await inbound(phone, 'wamid-ctx-12b');
@@ -446,7 +472,7 @@ describe('contextual image delivery', () => {
     const primeCard = 'https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/plans/prime/card.png?v=61b11c8f405b';
     processMessageMock.mockImplementationOnce(async () => {
       repos.conversation.upsert(phone, { collected_plan: 'prime_2d1n_chivor' });
-      return baseResult({ planSwitchedAfterQuote: true });
+      return baseResult({ planSwitchedAfterQuote: true, cardPlanIds: ['prime_2d1n_chivor'] });
     });
 
     await inbound(phone, 'wamid-ctx-13');
@@ -462,7 +488,7 @@ describe('contextual image delivery', () => {
     repos.mediaSend.claimSend(phone, `${REQUESTED_GALLERY_MEDIA_ID_PREFIX}wamid-old_${galleryMediaId({ url: coreCard })}`, new Date(0).toISOString());
     processMessageMock.mockImplementationOnce(async () => {
       repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
-      return baseResult({ priceJustGiven: true });
+      return baseResult({ priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'] });
     });
 
     await inbound(phone, 'wamid-ctx-14');
@@ -474,7 +500,7 @@ describe('contextual image delivery', () => {
   it('sends plain text on a price turn when image sending is disabled', async () => {
     const phone = '573001110010';
     env.SEND_IMAGES_ENABLED = false;
-    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true }));
+    processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'] }));
 
     await inbound(phone, 'wamid-ctx-10');
 
@@ -491,6 +517,7 @@ describe('contextual image delivery', () => {
     repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_coscuez' });
     processMessageMock.mockResolvedValue(baseResult({
       priceJustGiven: true,
+      cardPlanIds: ['core_2d1n_coscuez'],
       requestedGalleryImages: [IMAGE_URL],
       galleryRequestedByCustomer: false,
     }));
@@ -509,6 +536,7 @@ describe('contextual image delivery', () => {
     repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
     processMessageMock.mockResolvedValue(baseResult({
       priceJustGiven: true,
+      cardPlanIds: ['core_2d1n_chivor'],
       requestedGalleryImages: [IMAGE_URL],
       galleryRequestedByCustomer: true,
     }));
@@ -530,6 +558,7 @@ describe('contextual image delivery', () => {
     }
     processMessageMock.mockResolvedValue(baseResult({
       priceJustGiven: true, requestedGalleryImages: [IMAGE_URL], galleryRequestedByCustomer: false,
+      cardPlanIds: [state === 'missing' ? 'plan_without_card_fixture' : planId],
     }));
 
     await inbound(phone, 'wamid-gallery-card-unavailable');
@@ -976,7 +1005,7 @@ describe('contextual image delivery', () => {
       repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
       const card = getDynamicPlanImages(skillLoader.getSkills()).find(image => image.planId === 'core_2d1n_chivor');
       expect(card).toBeDefined();
-      processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true, shouldSendOwnerImage: true }));
+      processMessageMock.mockResolvedValue(baseResult({ priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'], shouldSendOwnerImage: true }));
 
       await inbound(phone, 'wamid-greet-3', 'somos 2, cuanto vale el core?');
 
