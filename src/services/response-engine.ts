@@ -12,12 +12,13 @@ import { extractCustomerContext } from './customer-context.js';
 import { DeepSeekLlmClient } from './llm/deepseek-llm-client.js';
 import { runLeadAnalysis } from './lead-analysis-runner.js';
 import type { LlmTurn } from './llm/llm-client.js';
-import type { MergedQualification, OutboundDateAction, ProcessMessageInput, ProcessMessageOutput } from './types.js';
+import type { AvailabilityRequest, MergedQualification, OutboundDateAction, ProcessMessageInput, ProcessMessageOutput } from './types.js';
 import { getActiveExperience, getSiteCommonQuestions, getFutureAvailableDatesForPlan, getGalleryImages, getPlans, hasPublicPaymentFacts, isPlanPaused, isPricingAvailable, getPublicPaymentFactsForPlan, hasMultipleExperiences, getExperiences, scopeSkillsToExperience, getDynamicPlanImages, getOwnerImage, getSiteFallbackGalleryTheme, scopeGalleryToPlan, resolveCurrentPlanId, getCultureVideoLinks, getPlanVideoLinks, getAgePolicy, getPlanAddon, getAddonAliases } from './product-registry.js';
 import type { ActiveExperience, PublicPaymentFacts } from './product-registry.js';
 import { calculatePerPersonEquivalent, calculatePriceQuote, findQuotedAlternative, getQuoteFingerprint, isQuoteFingerprintStale, quoteFingerprintPlanId, listCheaperPlanQuotes, formatCop, type TransportNeed } from './pricing-calculator.js';
 import {
   extractBookingFields,
+  declinesDate,
   contextAwareExtract,
   reconstructFromHistory,
   buildDbQualification,
@@ -36,7 +37,8 @@ import {
   isDateAskQuestion,
   resolveBrochurePlanId,
   detectQuotedPlan,
-  detectQuotedPlans,
+  matchPlanTotals,
+  planQuoteAmounts,
   siteNamedRecently,
   extractCopAmounts,
   isForbiddenCustomerName,
@@ -54,6 +56,7 @@ import {
   isExplicitSalesDecline,
   isCallRequest,
   isPostQuoteDeferral,
+  isDateReviewPause,
   isCupoOfferAccepted,
   isArrivalFriction,
   isExtraNightRequest,
@@ -99,7 +102,9 @@ import {
   stripPaymentMoveWithoutDate,
   isPlanBrochureRequest,
   isPhotoSiteCorrection,
+  promisesTeamValidation,
 } from './reply-guard.js';
+import { extractRequestedDayDates } from './date-canonicalizer.js';
 import { findEntryMarker, parseEntryMarker } from './entry-marker.js';
 import { CONSENT_ASK_MARKER, classifyPendingConsentReply, isAskSupersededBy, isDuplicateConsentEcho, isFollowupPermissionQuestion, isGreetingOnly, validateConsentAsk } from './followup-consent.js';
 import { detectRequestedGalleryThemes, selectContextualImage } from './contextual-media.js';
@@ -826,6 +831,68 @@ function resolveAvailabilityInquiry(skills: Skills, planId: string, day: string,
   return candidates.length === 1 ? candidates[0].date : null;
 }
 
+interface CardPlanInput {
+  currentPlanId: string | null;
+  priceTurn: boolean;
+  planSwitchedAfterQuote: boolean;
+  priceObjection: boolean;
+  objectionPlanId: string | null;
+  comparedPlanIds: string[];
+  askedPlanId: string | null;
+  /** Plans whose computed total for this group appears in the reply. */
+  replyQuotedPlans: string[];
+  customerAskedOrNamedSite: boolean;
+}
+
+/**
+ * The plan cards this turn may show, in send order. One rule: a card shows a plan the reply
+ * prices, never a plan it does not (live 2026-12: the stored plan's card went out under
+ * another plan's price, and leads with no stored plan got no card). The stored plan is never
+ * changed here. Precedence keeps invariant 11: objection alternative, asked comparison, plan
+ * question, then the stored plan when the reply prices it; another single plan only when the
+ * customer asked the price, named its site, or has no plan yet (a bot upsell ships none).
+ * A reply with no plan total (deposit, balance) keeps the stored plan's card.
+ */
+export function selectCardPlans(input: CardPlanInput): string[] {
+  const { currentPlanId, replyQuotedPlans } = input;
+  if (input.priceObjection && !input.planSwitchedAfterQuote) return input.objectionPlanId ? [input.objectionPlanId] : [];
+  if (input.priceTurn) {
+    if (input.comparedPlanIds.length >= 2) return input.comparedPlanIds;
+    if (input.askedPlanId) return [input.askedPlanId];
+    if (currentPlanId && replyQuotedPlans.includes(currentPlanId)) return [currentPlanId];
+    if (replyQuotedPlans.length === 1 && (input.customerAskedOrNamedSite || !currentPlanId)) return replyQuotedPlans;
+    if (replyQuotedPlans.length === 0 && currentPlanId) return [currentPlanId];
+    return [];
+  }
+  return input.planSwitchedAfterQuote && currentPlanId ? [currentPlanId] : [];
+}
+
+const DATE_REQUEST_CUE = /\b(?:fechas?|fin(?:es)? de semana|puente|laboran|trabajan|abren|hay salida|para el|el dia|disponib\w*|cupos?|reserv\w*|viajar|ir el|podemos|se puede|dates?|weekend|available|availability|book\w*)\b/;
+
+/**
+ * Concrete future days the customer asks for when none is published for the site (any site
+ * when none is known). Only the team can confirm such a date, so the turn opens the bridge.
+ * Live 2026-12-13 "26 y 27 de diciembre" got "el equipo puede validar…" and nobody was paged:
+ * the published-date path needed a quote and a stored plan. The text must read as a date
+ * request: an answer to our date question, a short message, or one with a date/booking cue.
+ */
+function findUnpublishedRequestedDates(
+  skills: Skills,
+  experience: ActiveExperience,
+  message: string,
+  lastAssistantQuestion: string | null,
+  siteId: string | null | undefined,
+): string[] | null {
+  const dates = extractRequestedDayDates(message);
+  if (dates.length === 0) return null;
+  const norm = normalizeText(message);
+  const readsAsRequest = isDateAskQuestion(lastAssistantQuestion) || norm.split(' ').length <= 8 || DATE_REQUEST_CUE.test(norm);
+  if (!readsAsRequest) return null;
+  const plans = getPlans(experience).filter(plan => !siteId || plan.siteId === siteId);
+  const published = new Set(plans.flatMap(plan => getFutureAvailableDatesForPlan(skills, experience, plan.id).map(entry => entry.date)));
+  return dates.some(date => published.has(date)) ? null : dates;
+}
+
 function selectedDateFromAvailabilityReply(
   message: string,
   lastAssistantQuestion: string | null,
@@ -1035,9 +1102,32 @@ export function buildHandedOffReply(repos: ProcessMessageInput['repos'], custome
   return idx === 0 ? fb.handedOffVariant0 : fb.handedOffVariant1;
 }
 
+/**
+ * A reply that tells the customer the team is validating their date is always backed by the
+ * bridge: the lead enters `human_pending` and the assigned line is paged. Only state and the
+ * alert change; the reply is sent as written (invariant 8). A lead a human already holds is
+ * left alone, and an alert the turn already raised keeps its own type.
+ */
+function backTeamValidationPromise(
+  repos: ProcessMessageInput['repos'],
+  customerPhone: string,
+  output: ProcessMessageOutput,
+): ProcessMessageOutput {
+  if (!output.shouldSendReply || !promisesTeamValidation(output.reply)) return output;
+  const mode = repos.conversation.getMode(customerPhone);
+  if (mode !== 'bot' && mode !== 'human_pending') return output;
+  if (mode === 'bot') enterHumanPending(repos, customerPhone);
+  logger.info({ phone: customerPhone, alertType: output.ownerAlertType ?? null }, '[BRIDGE] reply promised team validation; human_pending + alert');
+  const keepsOwnAlert = output.shouldAlertOwner && output.ownerAlertType != null && output.ownerAlertType !== 'hot_lead';
+  return keepsOwnAlert
+    ? { ...output, teamValidationPromised: true }
+    : { ...output, shouldAlertOwner: true, ownerAlertType: 'reservation_handoff', teamValidationPromised: true };
+}
+
 export async function processMessage(input: ProcessMessageInput): Promise<ProcessMessageOutput> {
   const turn: ReturningTurn = { retiredPlanUnmapped: false };
-  const output = withConversationState(input.repos, input.customerPhone, await processMessageCore(input, turn));
+  const coreOutput = backTeamValidationPromise(input.repos, input.customerPhone, await processMessageCore(input, turn));
+  const output = withConversationState(input.repos, input.customerPhone, coreOutput);
   // The owner is told when a retired plan had no successor. The reply itself is the model's.
   if (turn.retiredPlanUnmapped && !output.ownerAlertType) {
     return { ...output, shouldAlertOwner: true, ownerAlertType: 'dynamic_pricing_unavailable' };
@@ -1454,8 +1544,9 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   }
 
   const availabilityDay = requestedAvailabilityDay(message);
+  const dateDeclined = declinesDate(message);
   const bookingFields = extractBookingFields(message, activeExperience);
-  if (futureWindow || availabilityDay) {
+  if (futureWindow || availabilityDay || dateDeclined) {
     delete bookingFields.collected_date;
     delete bookingFields._relative_date_token;
   }
@@ -1476,7 +1567,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       delete bookingFields[field];
     }
   }
-  if (!availabilityDay && !contextFields.collected_date) {
+  if (!availabilityDay && !dateDeclined && !contextFields.collected_date) {
     const selectedPlan = typeof contextFields.collected_plan === 'string'
       ? contextFields.collected_plan
       : storedPlan;
@@ -1488,7 +1579,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     );
     if (selectedDate) contextFields.collected_date = selectedDate;
   }
-  if (futureWindow || availabilityDay) {
+  if (futureWindow || availabilityDay || dateDeclined) {
     delete contextFields.collected_date;
     delete contextFields._relative_date_token;
   }
@@ -1663,6 +1754,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   const priceGivenBeforeTurn = repos.conversation.getPriceGivenAt(customerPhone) != null;
   const targetedNegative = isTargetedNegative(message);
   const deferralAfterQuote = priceGivenBeforeTurn && isPostQuoteDeferral(message);
+  const dateReviewPause = deferralAfterQuote && isDateReviewPause(message);
   if (!hasSafetyOverride && isSoftCloseMessage(message) && !deliberationAfterQuote && !targetedNegative && !deferralAfterQuote) {
     // Price objections with qualification data are recoverable: let the LLM
     // handle them instead of hard-closing with the IG soft-close.
@@ -1706,7 +1798,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   // booking meaning: only the destination answer itself is not a booking.
   const destinationAnswerOnly = chosenSiteThisTurn != null && chosenSiteThisTurn !== siteBeforeTurn
     && !detectsReservationIntent(message);
-  const reservationIntentOrConfirmation = !destinationAnswerOnly && isReservationIntentOrConfirmation(message, lastAssistantQuestion);
+  const reservationIntentOrConfirmation = !destinationAnswerOnly && !dateDeclined && isReservationIntentOrConfirmation(message, lastAssistantQuestion);
   const conversationMode = repos.conversation.getMode(customerPhone);
   const priceGivenAt = repos.conversation.getPriceGivenAt(customerPhone);
   const quotedBeforeTurn = priceGivenAt != null;
@@ -1715,7 +1807,18 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     && getPlans(activeExperience).some(plan => plan.id === collectedFields.plan)
     && typeof collectedFields.personas === 'number'
     ? resolveAvailabilityInquiry(skills, collectedFields.plan, availabilityDay, lastAssistantQuestion) : null;
-  const availabilityRequest = requestedDate && typeof collectedFields.plan === 'string' ? { planId: collectedFields.plan, date: requestedDate } : undefined;
+  const storedPlanId = typeof collectedFields.plan === 'string' && getPlans(activeExperience).some(plan => plan.id === collectedFields.plan)
+    ? collectedFields.plan
+    : undefined;
+  const requestSiteId = storedPlanId ? getPlans(activeExperience).find(plan => plan.id === storedPlanId)?.siteId : conversationSiteId;
+  const unpublishedDates = !requestedDate && !dateDeclined && !isReservationIntentNegated(message) && !consentAnswerTurn && !hasSafetyOverride && isDynamicDataFresh()
+    ? findUnpublishedRequestedDates(skills, activeExperience, message, lastAssistantQuestion, requestSiteId)
+    : null;
+  const availabilityRequest: AvailabilityRequest | undefined = requestedDate && typeof collectedFields.plan === 'string'
+    ? { planId: collectedFields.plan, siteId: requestSiteId, date: requestedDate, published: true }
+    : unpublishedDates
+      ? { planId: storedPlanId, siteId: requestSiteId, date: unpublishedDates.join(', '), published: false }
+      : undefined;
   const notifyAvailabilityCheck = !!availabilityRequest;
   const depositQuestion = !consentAnswerTurn && isReservationDepositQuestion(message);
   const closeAcknowledgment = !consentAnswerTurn && quotedBeforeTurn
@@ -1930,7 +2033,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
           : 'sin historial local; no inventes familiaridad ni conversaciones anteriores'
       : null;
   const knownPain = repos.conversation.getLeadPain(customerPhone);
-  const explicitCloseCtaConfirmation = isExplicitCloseCtaConfirmation(message, lastAssistantQuestion);
+  const explicitCloseCtaConfirmation = !dateDeclined && isExplicitCloseCtaConfirmation(message, lastAssistantQuestion);
   const closeCtaAcceptedThisTurn = repos.conversation.getPriceGivenAt(customerPhone) != null
     && isConfirmedDate(collectedFields.fecha)
     && explicitCloseCtaConfirmation;
@@ -2132,6 +2235,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       && !freshScenarioQuote,
     quoteScenario: freshScenarioQuote ? quoteScenario : null,
     latestCustomerMessage: message,
+    unpublishedDateRequested: availabilityRequest?.published === false,
     otherQuestionThisTurn: /[?¿]/.test(message) && !isPriceQuestion(message),
     postQuoteDoubtFollowup: priceGivenAt != null && !!storedPlan && safeCollected.plan === storedPlan
       && conversationMode === 'bot' && !returningTurn && !consentAnswerTurn && !reservationIntentOrConfirmation
@@ -2147,6 +2251,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     availabilityPending: conversationMode === 'human_pending',
     consentAcceptedThisTurn,
     inChatConsentAsk,
+    dateReviewPause,
     arrivalNight: arrivalNightCue,
     acceptedAddonIds,
     followupReopenedThisTurn,
@@ -2230,6 +2335,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     && !(depositQuestion && typeof safeCollected.plan === 'string' && quotedBeforeTurn && hasPublicPaymentFacts(skills))
     && !closeCtaAcceptedThisTurn
     && !reservationRequestNeedsNoQuestion
+    && !(dateReviewPause && !inChatConsentAsk)
     && !isReviewPause(message)
     && !(isSoftCloseMessage(message) && !targetedNegative)
     && !isExplicitCustomerFarewell(message)
@@ -2282,7 +2388,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     const estimatedCost = estimateDeepSeekCost(llmResult.tokens);
     repos.aiUsage.recordUsage({ phone: customerPhone, model: env.DEEPSEEK_MODEL, promptTokens: llmResult.tokens.prompt, completionTokens: llmResult.tokens.completion, cachedTokens: 0, estimatedCost, purpose: 'reply', success: true });
   }
-  if (activeDateWindow) llmTurn.collected_fields.date = null;
+  if (activeDateWindow || dateDeclined) llmTurn.collected_fields.date = null;
   const modelPlan = llmTurn.collected_fields.plan;
   if (contextFields.collected_plan === null) llmTurn.collected_fields.plan = null;
   if (modelPlan && !getPlans(activeExperience).some(plan => plan.id === modelPlan)) {
@@ -2674,7 +2780,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
 
   const paymentQ = !depositQuestion && isPaymentMethodsQuestion(message);
   const rawAvailabilityConfirm = detectsAvailabilityConfirmRequest(message);
-  const currentCloseBlocker = consentAnswerTurn || closeAcknowledgment || !!availabilityDay || depositQuestion
+  const currentCloseBlocker = consentAnswerTurn || closeAcknowledgment || !!availabilityDay || depositQuestion || dateDeclined
     || isReservationIntentNegated(message)
     || isReviewPause(message)
     || isSoftCloseMessage(message)
@@ -2705,11 +2811,11 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   const explicitCloseCtaConsent = pricePresented && hasConfirmedDate && closeCtaAcceptedThisTurn;
   // "Sí" to the bot's own availability offer is a request to check the date: page the team.
   const cupoOfferAccepted = !consentAnswerTurn && isCupoOfferAccepted(message, lastAssistantQuestion);
-  const canEnterHumanPending = !closeAcknowledgment && !availabilityDay && !depositQuestion && ((qComplete && pricePresented && (shouldBridgeByScore || deterministicBridgeFallback))
+  const canEnterHumanPending = !dateDeclined && !closeAcknowledgment && !availabilityDay && !depositQuestion && ((qComplete && pricePresented && (shouldBridgeByScore || deterministicBridgeFallback))
       || strongAvailabilityConfirm
       || (reservationIntent && !explicitCloseCtaConfirmation && pricePresented && !hasConfirmedDate)
       || (reservationIntent && qComplete && pricePresented)
-      || (cupoOfferAccepted && pricePresented && merged.personas != null)
+      || (cupoOfferAccepted && merged.personas != null)
        || explicitCloseCtaConsent);
 
   // `hasSafetyOverride` is not re-checked here: a safety override returns pre-LLM,
@@ -2751,15 +2857,17 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     ? siteNamedRecently(strippedReplyText, recentInboundBodies.slice(0, 5), activeExperience)
     : null;
   const customerNamedSite = namedSite && namedSite !== storedPlanSiteId ? namedSite : null;
-  const quoteSiteId = customerNamedSite ?? (isPriceQuestion(message) ? detectSite(message, activeExperience) : null) ?? selectedPlanSiteId;
+  const askedPrice = isPriceQuestion(message);
+  const replySite = outputPriceJustGiven ? detectSite(strippedReplyText, activeExperience) : null;
+  const quoteSiteId = replySite ?? (askedPrice ? detectSite(message, activeExperience) : null) ?? selectedPlanSiteId;
   const peopleForQuote = typeof merged.personas === 'number' ? merged.personas : null;
+  const amounts = outputPriceJustGiven ? planQuoteAmounts(strippedReplyText) : [];
+  const replyQuotedPlans = peopleForQuote ? matchPlanTotals(amounts, activeExperience, peopleForQuote, quoteSiteId) : [];
+  const singleQuote = replyQuotedPlans.length === 1 ? replyQuotedPlans[0] : null;
   // A plan the customer names in a plan question ("Y como es el prime?") ships its own
   // card when the reply quotes exactly that plan. The stored plan is not changed.
-  const askedPlanId = outputPriceJustGiven && isPlanQuestion(message) ? detectPlan(message, activeExperience, selectedPlanSiteId) : null;
-  const askedPlanSiteId = askedPlanId ? getPlans(activeExperience).find(plan => plan.id === askedPlanId)?.siteId ?? null : null;
-  const askedPlanQuoted = askedPlanId && detectQuotedPlan(strippedReplyText, activeExperience, peopleForQuote, askedPlanSiteId) === askedPlanId
-    ? askedPlanId
-    : null;
+  const askedPlanId = outputPriceJustGiven && isPlanQuestion(message) ? detectPlan(message, activeExperience, quoteSiteId) : null;
+  const askedPlanQuoted = askedPlanId === singleQuote ? askedPlanId : null;
   // On a price objection the card may only show an alternative the cue authorised
   // (same list, same total basis); equal cross-site totals never qualify.
   const objectionQuotedPlan = priceObjectionThisTurn && outputPriceJustGiven && peopleForQuote
@@ -2767,23 +2875,32 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       listCheaperPlanQuotes(activeExperience, storedPlan, peopleForQuote,
         transportObjectionThisTurn ? 'own'
           : typeof merged.transporte === 'string' ? merged.transporte as TransportNeed : undefined) ?? [],
-      extractCopAmounts(strippedReplyText),
+      amounts,
     )
     : null;
   const detectedQuotedPlan = askedPlanQuoted ?? (priceObjectionThisTurn
     ? objectionQuotedPlan
-    : outputPriceJustGiven && (isPriceQuestion(message) || !!customerNamedSite)
-      ? detectQuotedPlan(strippedReplyText, activeExperience, peopleForQuote, quoteSiteId)
-      : null);
+    : askedPrice || customerNamedSite ? singleQuote : null);
   const quotedPlanId = detectedQuotedPlan && detectedQuotedPlan !== storedPlan ? detectedQuotedPlan : null;
   // Live 2026-11-01/02: "¿qué precio tienen los dos planes?" got both totals and no
   // card, because the single-card rule needs exactly one quoted plan. A comparison the
   // customer asked for shows every quoted plan's card. Objection turns keep their own
   // rule (only an authorised alternative), and an unasked bot comparison ships none.
-  const quotedPlansThisTurn = outputPriceJustGiven && !priceObjectionThisTurn && !askedPlanQuoted && isPriceQuestion(message)
-    ? detectQuotedPlans(strippedReplyText, activeExperience, peopleForQuote, quoteSiteId)
-    : [];
-  const comparedPlanIds = quotedPlansThisTurn.length >= 2 ? quotedPlansThisTurn : [];
+  const comparedPlanIds = !priceObjectionThisTurn && askedPrice && replyQuotedPlans.length >= 2 ? replyQuotedPlans : [];
+  const cardPlanIds = selectCardPlans({
+    currentPlanId: repos.conversation.getCollectedPlan(customerPhone),
+    priceTurn: outputPriceJustGiven && amounts.length > 0,
+    planSwitchedAfterQuote: planSwitchedAfterQuote === true,
+    priceObjection: priceObjectionThisTurn,
+    objectionPlanId: objectionQuotedPlan,
+    comparedPlanIds,
+    askedPlanId: askedPlanQuoted,
+    replyQuotedPlans,
+    customerAskedOrNamedSite: askedPrice || !!customerNamedSite,
+  });
+  if (outputPriceJustGiven && cardPlanIds.length === 0) {
+    logger.info({ phone: customerPhone, quoted: replyQuotedPlans, plan: repos.conversation.getCollectedPlan(customerPhone) }, '[CARD] price turn without a card: no plan in the reply may be shown');
+  }
 
   // Plan image flag only — deepseek-llm-client plain-text mode hardcodes img=false,
   // so this stays false until structured img returns. Not a live media path today.
@@ -2861,6 +2978,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     planSwitchedAfterQuote,
     quotedPlanId,
     comparedPlanIds,
+    cardPlanIds,
     priceObjectionThisTurn,
     galleryRequestedByCustomer,
     consentAskInChat: consentAskInChat && !needsHumanEffective && isFollowupPermissionQuestion(strippedReplyText),

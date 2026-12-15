@@ -6,6 +6,7 @@ import type { LeadPain } from '../db/repositories/types.js';
 import type { MergedQualification } from './types.js';
 import {
   isCorrectionMessage,
+  declinesDate,
   isQualificationComplete,
   nextQualificationQuestion,
   getLastAssistantQuestion,
@@ -93,7 +94,9 @@ export function isSoftCloseMessage(text: string): boolean {
  */
 export function isPriceObjectionMessage(text: string): boolean {
   const norm = normalizeText(text);
-  return /\b(?:caro|costoso|costosa|carisimo|expensive|too much|over budget|out of budget|cuesta mucho|es mucho|se sale del presupuesto|se me va de presupuesto|fuera de presupuesto|fuera de mi presupuesto|no me alcanza|no tengo presupuesto|no me da el presupuesto|mas barato|mas barata|mas economico|mas economica|mas basico|mas basica|cheaper|planes? mas (?:sencillos?|simples?))\b/i.test(norm);
+  // "El costo es elevado" (live 2026-12-14) went to the permission ask with no lighter option.
+  if (/\b(?:costo|precio|valor)\w*\b(?:\s+\w+){0,2}\s+(?:es |esta |me parece |muy |un poco |algo )*(?:elevad[oa]|alt[oa]|fuerte|pesad[oa])\b/.test(norm)) return true;
+  return /\b(?:caro|costoso|costosa|carisimo|expensive|pricey|steep|too much|over budget|out of budget|cuesta mucho|es mucho|se sale del presupuesto|se me va de presupuesto|fuera de presupuesto|fuera de mi presupuesto|no me alcanza|no tengo presupuesto|no me da el presupuesto|mas barato|mas barata|mas economico|mas economica|mas basico|mas basica|cheaper|planes? mas (?:sencillos?|simples?))\b/i.test(norm);
 }
 
 /**
@@ -159,10 +162,17 @@ const LATER_EN = String.raw`(?:later|tomorrow|tonight|soon|this week|next week)`
 const DEFERRAL_ES = new RegExp(String.raw`\b(?:te|le|les) (?:confirmo|confirmamos|aviso|avisamos|informo|informamos|escribo|escribimos|cuento|contamos)(?:\s+${DEFERRAL_LATER}\b|\s*$)|\b${DEFERRAL_LATER} (?:te|le|les) (?:escribo|contacto|confirmo|aviso|informo|cuento)\b`);
 const DEFERRAL_EN = new RegExp(String.raw`\b(?:i'?ll|i ll|we'?ll|we ll|will) (?:let you know|get back to you)\b|\b(?:i'?ll|i ll|we'?ll|we ll|will) (?:confirm|text you|write you)(?:\s+${LATER_EN}\b|\s*$)`);
 
+/** The customer will check their own calendar, not asking us to check availability. */
+export function isDateReviewPause(text: string): boolean {
+  const norm = normalizeText(text);
+  return /^(?:(?:listo|ok|gracias|bueno) )?(?:reviso|revisamos|voy a revisar|vamos a revisar) (?:(?:la|las) )?fechas? y (?:te|le|les) (?:busco|buscamos|aviso|avisamos|escribo|escribimos|confirmo|confirmamos)(?: de nuevo| otra vez| luego| despues)?$/.test(norm)
+    || /^(?:i ll|we ll|i will|we will|ill) check (?:the |my |our )?dates? and (?:get back to you|let you know)$/.test(norm);
+}
+
 export function isPostQuoteDeferral(text: string): boolean {
   const norm = normalizeText(text).trim();
   if (isExplicitSalesDecline(text)) return false;
-  return isPartnerConsultPause(text) || DEFERRAL_ES.test(norm) || DEFERRAL_EN.test(norm);
+  return isDateReviewPause(text) || isPartnerConsultPause(text) || DEFERRAL_ES.test(norm) || DEFERRAL_EN.test(norm);
 }
 
 /** The customer asks the team to call them ("llámame", "me pueden llamar", "call me"). */
@@ -170,7 +180,13 @@ export function isCallRequest(text: string): boolean {
   const norm = normalizeText(text);
   // "me llaman"/"me llamas" only as a request ("¿me llaman mañana?"); "las minas me llaman la
   // atención" is not one.
+  // Live 2026-12-14 "puedo comunicarme con un humano?" and "Quedo atenta para una llamada"
+  // paged nobody while the bot pushed the plan question twice. "llamada" counts only as
+  // something the customer waits for, never "¿hay señal para llamadas?".
   return /\b(?:llamame|llamenme|llamanos|me (?:pueden|puedes|podrian|podrias|puede) llamar|que me llamen|prefiero (?:una )?llamada|call me|give me a call|can you call|could you call)\b/.test(norm)
+    || /\b(?:hablar|comunicarme|comunicarnos|conversar|chatear) con (?:(?:un|una|uu|alguna|algun) )?(?:humano|humana|persona|asesor|asesora|agente)\b/.test(norm)
+    || /\b(?:atent[oa]s?|espero|esperamos|pendiente) (?:a |de )?(?:para )?(?:una|la|su|tu) llamada\b/.test(norm)
+    || /\b(?:talk|speak|chat) (?:to|with) (?:a |an )?(?:human|real person|person|agent|someone)\b/.test(norm)
     || /\bme (?:llaman|llamas)(?:\s+(?:por favor|porfa|manana|hoy|luego|despues|mas tarde|al|a este))?\s*$/.test(norm);
 }
 
@@ -559,13 +575,53 @@ export function isExplicitCloseCtaConfirmation(
 // "¿Revisamos el cupo del 9 de enero?", "¿Vamos con el 27?"). The skills teach this
 // question, yet a "sí" to it raised no alert unless name and transport were known:
 // live 2026-12-10 "Si porfa" with price, date and 4 people paged nobody.
-const CUPO_OFFER_QUESTION = /\b(?:(?:te|les) (?:reviso|valido|confirmo)|(?:revisamos|validamos|confirmamos|reviso|valido))\s+(?:el\s+)?cupo\b|\b(?:vamos|seguimos) con el \d{1,2}\b|\b(?:check|confirm)(?:ing)? (?:the )?availability\b|\b(?:shall|should) we go with the \d{1,2}/;
+// Live 2026-12-13 the offer was "¿Quieres que les revise esas fechas?" and the answer
+// "Sería ese fin de semana": neither form matched, so nobody was paged.
+const CUPO_OFFER_QUESTION = /\b(?:(?:te|les) (?:reviso|valido|confirmo)|(?:revisamos|validamos|confirmamos|reviso|valido))\s+(?:el\s+)?cupo\b|\b(?:revise|valide|confirme|revisemos|validemos)\s+(?:esa|esas|la|las|ese|el)\s+(?:fechas?|cupo|fin de semana)\b|\bquieres que (?:la|las|lo|los) (?:revise|valide|confirme)\b|\bquier(?:e|es|en) que el equipo (?:valide|revise|confirme)\b|\b(?:vamos|seguimos) con el \d{1,2}\b|\b(?:check|confirm)(?:ing)? (?:the )?availability\b|\b(?:shall|should) we go with the \d{1,2}/;
+const DATE_CHOICE_CONFIRMATION = /^(?:si |seria |es |para )?(?:ese|esa|esas|esos) (?:fin de semana|fechas?|dias?)\b|^(?:that|those) (?:weekend|dates?|days?)\b/;
 
-/** A short yes to the bot's own offer to check a date's availability. */
+/** A short yes, or a confirmation of the date, to the bot's own offer to check a date's availability. */
 export function isCupoOfferAccepted(message: string, lastAssistantQuestion: string | null): boolean {
   if (!lastAssistantQuestion || isReservationIntentNegated(message)) return false;
-  if (!SHORT_BOOKING_AFFIRMATION.test(normalizeText(message))) return false;
+  const norm = normalizeText(message);
+  // "Esas fechas no nos sirven" names the dates to refuse them.
+  if (declinesDate(message) || /\b(?:no|ni|nunca|not|never|dont|cant|wont)\b|n t\b/.test(norm)) return false;
+  if (!SHORT_BOOKING_AFFIRMATION.test(norm) && !DATE_CHOICE_CONFIRMATION.test(norm)) return false;
   return CUPO_OFFER_QUESTION.test(normalizeText(lastAssistantQuestion));
+}
+
+// A reply that tells the customer the team is (or will be) validating their date. Every
+// such promise must be backed by the bridge: live 2026-12-13 the bot wrote "Quedo
+// validando el 26 y 27 de diciembre con el equipo" four times and nobody was paged.
+// Offers ("¿Quieres que la revise?") and process lines ("el equipo valida el cupo de la
+// que elijan") are not promises: questions are skipped and the generic form names no date.
+const TEAM_VALIDATION_PROMISE: readonly RegExp[] = [
+  /^(?:(?:listo|perfecto|claro|si) )?(?:(?:lo|la|las|los) voy a (?:validar|revisar|confirmar)|voy a (?:validar|revisar|confirmar) (?:la disponibilidad|el cupo|esa fecha|esas fechas)) con el equipo\b/,
+  /\bquedo (?:con la )?validando\b/,
+  /\bqued[oae] (?:con la |en curso la |pendiente la )validacion\b/,
+  /\bla validacion\b.{0,60}\b(?:queda|quedo|esta) en curso\b/,
+  /\b(?:valido|reviso|confirmo) (?:el cupo|ese cupo|la fecha|esa fecha|esas fechas|la disponibilidad)\b/,
+  /\b(?:te|les) (?:escribo|aviso|confirmo|cuento)\b.{0,30}\b(?:apenas|cuando|en cuanto)\b.{0,20}\b(?:el equipo|tenga (?:la )?(?:respuesta|confirmacion)|tenga (?:el|ese) cupo|me confirmen?)\b/,
+  /\b(?:apenas|cuando|en cuanto) el equipo (?:me |te |les )?confirme\b.{0,40}\b(?:te|les) (?:escribo|aviso|comparto|confirmo|paso|cuento|envio|mando)\b/,
+  /\ba la (?:confirmacion|respuesta|validacion) del equipo\b/,
+  /\bel equipo (?:ya )?(?:esta validando|esta revisando|va a validar|va a revisar|valida|revisa|confirma|puede validar|puede revisar|validara|revisara|confirmara)\s+(?:el cupo (?:del|para el) \d{1,2}\b|(?:el|del) \d{1,2}\b|esa fecha|esas fechas|ese cupo|ese fin de semana)/,
+  /\bel equipo debe validar (?:la fecha|las fechas)\b/,
+  // Reversed order (live 2026-12-14): "El 26 lo confirma el equipo".
+  /\b(?:el|los) \d{1,2}(?: de [a-z]+)?(?: y (?:el )?\d{1,2}(?: de [a-z]+)?)? (?:lo|la|los|las) (?:confirma|valida|revisa|verifica) el equipo\b/,
+  /\besas? fechas? (?:lo|la|las) (?:confirma|valida|revisa|verifica) el equipo\b/,
+  /\bi(?: a|'| wi)?ll (?:check|confirm|validate) (?:it |that |this )?(?:with the team|the spot|availability)\b/,
+  /\bi(?: a|')?m (?:checking|confirming|validating) (?:the spot|availability|it with the team|that with the team)\b/,
+  /\b(?:as soon as|once) the team confirms\b.{0,40}\bi(?:'ll| will) (?:send|write|let you know|share|message|text)\b/,
+  /\bthe team (?:is checking|will check|will confirm|will validate|can check|can validate) (?:the \d{1,2}|that date|those dates|the spot for)\b/,
+];
+
+/** True when a statement in the reply promises that the team is validating the customer's date. */
+export function promisesTeamValidation(reply: string): boolean {
+  return reply
+    .split(/(?<=[.!?\n])/)
+    .filter(sentence => !/[?¿]/.test(sentence))
+    .map(sentence => normalizeText(sentence).replace(/\bi m\b/g, "i'm").replace(/\bi ll\b/g, "i'll"))
+    .some(sentence => TEAM_VALIDATION_PROMISE.some(pattern => pattern.test(sentence)));
 }
 
 export function isReservationIntentOrConfirmation(

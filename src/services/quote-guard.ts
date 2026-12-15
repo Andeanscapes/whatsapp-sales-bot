@@ -111,27 +111,30 @@ function figuresFor(exp: ActiveExperience, planId: string, people: number, depos
 interface UnitPrices {
   /** A plan's solo rate: valid only for one traveller. */
   solo: Set<number>;
-  /** Couple totals, group rate per traveller and addon prices. */
-  shared: Set<number>;
+  /** Couple totals and the group rate per traveller: never a one-traveller figure. */
+  couple: Set<number>;
+  /** Add-on prices. */
+  addon: Set<number>;
 }
 
 function unitPrices(exp: ActiveExperience, planIds: ReadonlySet<string>): UnitPrices {
   const solo = new Set<number>();
-  const shared = new Set<number>();
+  const couple = new Set<number>();
+  const addon = new Set<number>();
   for (const item of exp.pricing.items) {
     if (item.kind === 'addon') {
       if (item.planId && !planIds.has(item.planId)) continue;
-      for (const amount of [item.pricePerPerson, item.couplePrice]) if (amount != null) shared.add(amount);
+      for (const amount of [item.pricePerPerson, item.couplePrice]) if (amount != null) addon.add(amount);
       continue;
     }
     if (!item.planId || !planIds.has(item.planId)) continue;
     if (item.pricePerPerson != null) solo.add(item.pricePerPerson);
     if (item.couplePrice != null) {
-      shared.add(item.couplePrice);
-      shared.add(Math.round(item.couplePrice / 2));
+      couple.add(item.couplePrice);
+      couple.add(Math.round(item.couplePrice / 2));
     }
   }
-  return { solo, shared };
+  return { solo, couple, addon };
 }
 
 /**
@@ -236,7 +239,10 @@ export function findQuoteMismatches(reply: string, exp: ActiveExperience, ctx: Q
     const countScope = sentenceCounts && sentenceCounts.length > 0 ? sentenceCounts : allCounts.length > 0 ? allCounts : [1, 2];
     const units = unitPrices(exp, new Set(planScope));
 
-    const allowed = new Set(units.shared);
+    // A sentence about one traveller never carries a couple figure: live 2026-12-13 "Para 1
+    // persona … CORE en $950.000" (the couple total; solo is $620.000) passed the guard.
+    const soloOnly = sentenceCounts !== null && sentenceCounts.length > 0 && sentenceCounts.every(n => n === 1);
+    const allowed = new Set(soloOnly ? units.addon : [...units.addon, ...units.couple]);
     // The solo rate is never a group's per-person price (the P0 shape: "$960.000 por persona" for 3).
     if (countScope.includes(1) || sentenceCounts === null) {
       for (const amount of units.solo) allowed.add(amount);

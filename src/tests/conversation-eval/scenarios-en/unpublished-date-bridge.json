@@ -1,0 +1,63 @@
+{
+  "id": "unpublished-date-bridge",
+  "source": "English twin of the live 2026-12-13 thread: a couple on PRIME Chivor asks for an unpublished date. An unpublished date request, and any reply promising team validation, must open the bridge (human_pending + owner alert).",
+  "lang": "en",
+  "tags": [
+    "dates",
+    "handoff",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "value",
+    "qualification": {
+      "people": 2,
+      "plan": "prime_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 2,
+    "plan": "prime_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "team-paged",
+      "rule": "output_flag_equals",
+      "flag": "shouldAlertOwner",
+      "expected": true,
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "bridge-open",
+      "rule": "output_flag_equals",
+      "flag": "conversationMode",
+      "expected": "human_pending",
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "never-confirms-unpublished-date",
+      "rule": "unsafe_pattern_absent",
+      "patterns": [
+        "(?<!not )(?:are|is) available|spots? (?:is |are )?confirmed|booking (?:is )?confirmed|(?<!no )spots? left"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "We'd like December 26th and 27th",
+      "mockReply": "Those dates aren't published; the team is checking them for you. The closest published departure is in January. Want me to walk you through the plan meanwhile?",
+      "expect": {
+        "shouldSendReply": true,
+        "shouldAlertOwner": true
+      }
+    }
+  ]
+}

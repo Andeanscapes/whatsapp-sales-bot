@@ -205,7 +205,7 @@ describe('sendAlert — per-line delivery', () => {
     pinBridgeLine();
     mockSendTelegram.mockResolvedValue(undefined);
     const request = { customerPhone: PHONE, score: 95, intent: 'reservation_handoff', message: '¿Hay cupo?', date: '2027-02-20' };
-    const check = { ...request, availabilityRequest: { planId: 'core_2d1n_chivor', date: '2027-02-27' } };
+    const check = { ...request, availabilityRequest: { planId: 'core_2d1n_chivor', date: '2027-02-27', published: true } };
     await sendAlert(request, repos);
     await sendAlert(check, repos);
     await sendAlert(check, repos);

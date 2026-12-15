@@ -136,7 +136,7 @@ describe('catalog quote contract', () => {
   it('preserves metadata from validated JSON through transform, registry and assembly', () => {
     const normalized = transformDynamicData(catalog()).experiences.emerald_mining_tour;
     const prime = normalized.plans?.find(plan => plan.id === 'prime_2d1n_chivor');
-    expect(prime?.selectionAliases).toEqual(['prime', 'mas completa', 'premium', 'la de dos minas', 'las dos minas', 'las 2 minas', 'vivir las 2', 'vivir las dos', 'la de cabalgata', 'mas completo', 'most complete']);
+    expect(prime?.selectionAliases).toEqual(['prime', 'mas completa', 'premium', 'la de dos minas', 'las dos minas', 'las 2 minas', 'vivir las 2', 'vivir las dos', 'la de cabalgata', 'mas completo', 'most complete', 'completa', 'la completa', 'el completo', 'cabalgata', 'con cabalgata']);
     expect(prime?.includedAddonIds).toEqual(['horseback_riding']);
     expect(prime?.calculation).toBe('couple_half_from_three');
     expect(prime?.maxQuotedPeople).toBe(10);

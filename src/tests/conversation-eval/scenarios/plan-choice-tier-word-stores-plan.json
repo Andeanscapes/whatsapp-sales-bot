@@ -1,0 +1,47 @@
+{
+  "id": "plan-choice-tier-word-stores-plan",
+  "source": "Live 2026-12-14: 'Completa' / 'La segunda' answered the tier offer, the bot quoted PRIME, but no plan was stored, so no plan card shipped (32 of 89 recent leads that picked a plan had none stored).",
+  "lang": "es",
+  "tags": [
+    "plan-selection",
+    "media"
+  ],
+  "criteria": [
+    {
+      "id": "plan-stored",
+      "rule": "output_flag_equals",
+      "flag": "mediaPlanId",
+      "expected": "prime_2d1n_chivor",
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "price-turn",
+      "rule": "output_flag_equals",
+      "flag": "priceJustGiven",
+      "expected": true,
+      "turn": 3,
+      "weight": 2,
+      "critical": false
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hola, ¿cómo es el plan en Chivor?",
+      "mockReply": "Es un fin de semana con noche en la hacienda. ¿Viajas por tu cuenta, en pareja o en grupo?"
+    },
+    {
+      "user": "Pareja",
+      "mockReply": "En Chivor hay dos formas: la esencial, con una mina, o la más completa, con dos minas y cabalgata. ¿Cuál les llama más?"
+    },
+    {
+      "user": "La segunda",
+      "mockReply": "PRIME es la más completa. Para 2 personas queda en *$1.700.000 COP*. ¿Les reviso cupo para el 9 de enero?",
+      "expect": {
+        "shouldSendReply": true,
+        "mediaPlanId": "prime_2d1n_chivor"
+      }
+    }
+  ]
+}

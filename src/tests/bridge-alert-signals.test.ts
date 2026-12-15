@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { migrate } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repositories/index.js';
-import { isCupoOfferAccepted } from '../services/reply-guard.js';
+import { isCallRequest, isCupoOfferAccepted, isPriceObjectionMessage } from '../services/reply-guard.js';
 
 vi.mock('../services/telegram-bot.js', () => ({ sendTelegramMessage: vi.fn(), sendTelegramPhoto: vi.fn(), sendTelegramVoice: vi.fn(), sendTelegramDocument: vi.fn(), startTelegramBot: vi.fn() }));
 const { looksLikePaymentReceipt } = await import('../routes/whatsapp-webhook.route.js');
@@ -25,6 +25,37 @@ describe('a yes to the bot availability offer', () => {
     ['¿cuánto vale?', '¿Les reviso cupo para el 16?'],
   ])('%s to "%s" is not', (message, question) => {
     expect(isCupoOfferAccepted(message, question)).toBe(false);
+  });
+});
+
+describe('asking for a person or a call (live 2026-12-14)', () => {
+  it.each([
+    'Alexandra, puedo comunicarme con uu humano y tener una conversación?',
+    'Alexandra, puedo comunicarme con un humano y tener una conversación?',
+    'Quedo atenta para una llamada, gracias',
+    'quiero hablar con una persona',
+    'Can I talk to a real person?',
+    'llámame porfa',
+  ])('"%s" is a call/human request', message => {
+    expect(isCallRequest(message)).toBe(true);
+  });
+
+  it.each([
+    '¿hay señal para llamadas en la mina?',
+    'las minas me llaman la atención',
+    'somos un grupo de 4 personas',
+  ])('"%s" is not', message => {
+    expect(isCallRequest(message)).toBe(false);
+  });
+});
+
+describe('price objection wording', () => {
+  it.each(['El costo es elevado déjame reviso', 'el precio está muy alto', 'el valor me parece algo elevado', 'a bit pricey'])('"%s" is an objection', message => {
+    expect(isPriceObjectionMessage(message)).toBe(true);
+  });
+
+  it.each(['el mirador es alto', 'qué incluye el valor?', 'la mina queda en lo alto'])('"%s" is not', message => {
+    expect(isPriceObjectionMessage(message)).toBe(false);
   });
 });
 
