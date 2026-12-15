@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import type { Skills } from './skill-loader.js';
-import { languageName } from './language-service.js';
+import { languageName, normalizeText } from './language-service.js';
 import { isBareAcknowledgment } from './reply-guard.js';
 import { substituteTokens } from './skill-loader.js';
 import type { CustomerContext } from './customer-context.js';
@@ -464,15 +464,22 @@ function renderEntrySegment(
   blocks: string[],
   site: InternalSiteData,
   entryMarkerCode?: string | null,
+  hiddenPlanTerms: readonly string[] = [],
 ): void {
   if (!entryMarkerCode) return;
   const segment = site.entrySegments?.[entryMarkerCode];
   if (!segment) return;
+  // A segment line naming a plan the customer did not ask for (the day plan, owner rule
+  // 2026-11-18) is not rendered: Spanish copied it verbatim over the plan-menu cue.
+  const namesHiddenPlan = (text: string): boolean => {
+    const norm = ` ${normalizeText(text)} `;
+    return hiddenPlanTerms.some(term => norm.includes(` ${normalizeText(term)} `));
+  };
 
   blocks.push(`  ENTRY_SEGMENT ${entryMarkerCode}${segment.label ? ` (${segment.label})` : ''}:`);
   if (segment.valueHook) blocks.push(`    valueHook: ${segment.valueHook}`);
-  if (segment.diagnosisQuestion) blocks.push(`    diagnosisQuestion: ${segment.diagnosisQuestion}`);
-  if (segment.planMatch) blocks.push(`    planMatch: ${segment.planMatch}`);
+  if (segment.diagnosisQuestion && !namesHiddenPlan(segment.diagnosisQuestion)) blocks.push(`    diagnosisQuestion: ${segment.diagnosisQuestion}`);
+  if (segment.planMatch && !namesHiddenPlan(segment.planMatch)) blocks.push(`    planMatch: ${segment.planMatch}`);
 }
 
 /**
@@ -495,12 +502,13 @@ function renderSiteBlocks(
   includePricing = true,
   entryMarkerCode?: string | null,
   entrySiteId?: string,
+  hiddenPlanTerms: readonly string[] = [],
 ): void {
   const emittedSiteRules = new Set<string>();
 
   for (const [siteId, site] of Object.entries(sites)) {
     blocks.push('', `SITE ${siteId}:`);
-    if (siteId === entrySiteId) renderEntrySegment(blocks, site, entryMarkerCode);
+    if (siteId === entrySiteId) renderEntrySegment(blocks, site, entryMarkerCode, hiddenPlanTerms);
     const siteItems = includePricing
       ? dynExp.pricing.items.filter(i => i.siteId === siteId && i.publiclyShow)
       : [];
@@ -581,7 +589,12 @@ function renderSiteBlocks(
   }
 }
 
-export function renderBusinessData(skills: Skills, entryMarkerCode?: string | null, preferredSiteId?: string): string {
+export function renderBusinessData(
+  skills: Skills,
+  entryMarkerCode?: string | null,
+  preferredSiteId?: string,
+  hiddenPlanTerms: readonly string[] = [],
+): string {
   const blocks: string[] = [];
   const business = skills.andeanScapes.business;
   blocks.push('BRAND:');
@@ -656,6 +669,7 @@ export function renderBusinessData(skills: Skills, entryMarkerCode?: string | nu
         pricingAvailable,
         entryMarkerCode,
         entryMarkerCode ? getEntrySegment(skills, exp.id, entryMarkerCode, preferredSiteId)?.siteId : undefined,
+        hiddenPlanTerms,
       );
     } else if (!pricingAvailable) {
       blocks.push('PRICING: NO DISPONIBLE — el equipo confirma');
@@ -680,6 +694,7 @@ export interface AssembleSystemPromptInput {
   closeAcknowledgment?: boolean;
   availabilityPending?: boolean;
   postQuoteDoubtFollowup?: boolean;
+  dateReviewPause?: boolean;
   skills: Skills;
   lang?: string;
   collectedFields?: Record<string, unknown>;
@@ -715,6 +730,8 @@ export interface AssembleSystemPromptInput {
   dateSelectedThisTurn?: boolean;
   /** True when this inbound accepts the hard T3b validation CTA. */
   closeCtaAcceptedThisTurn?: boolean;
+  /** The customer asked for a day no site publishes; the team was paged this turn. */
+  unpublishedDateRequested?: boolean;
   /** Customer asked to book ("¿cómo se reserva?") on a T3b turn: skip the start-booking question. */
   reservationRequestedThisTurn?: boolean;
   /**
@@ -812,6 +829,7 @@ function menuOrder<T extends { duration?: string; recommended?: boolean }>(plans
 
 // Asked for one day or a lower budget: only then the day plan is named first (2.5.1).
 const SECURITY_QUESTION = /segur|peligr|armad|guerrill|militar|ej[eé]rcito|orden p[uú]blico|riesgo|safe|danger|armed|military|troops/i;
+const SHORT_TRIP_QUESTION = /\b(?:cerca de|un par de horas|pocas horas|tour corto|visita corta|near the city|close to|short tour|(?:couple of|few) hours)\b/i;
 // A bare "día" is not a day-trip request: "¿qué día salen?" is a date question (handoff 2026-11-18).
 const DAY_PLAN_ASKED = /\b(pasad[ií]as?|sin noche|sin dormir|sin hospedaje|(?:un|1) solo d[ií]a|de un d[ií]a|d[ií]a de ida y (?:vuelta|regreso)|ida y (?:vuelta|regreso) el mismo d[ií]a|mismo d[ií]a|b[aá]sic[oa]?|presupuesto|barat[oa]|econ[oó]mic[oa]|caro|cara|no me alcanza|menos plata|one[- ]day|day[- ]?trip|single day|same day|budget|cheap|cheaper|expensive|afford|no overnight|no night)\b/i;
 export function dayPlanRequested(message: string | null | undefined): boolean {
@@ -932,7 +950,7 @@ function arrivesOnOwn(transport: unknown): boolean {
 }
 
 export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
-   const { skills, lang, collectedFields, salesPhase, customerContext, selectedExperienceId, entryMarker, priorContext, retargetingWithHistory, entryOpeningTurn, returning, leadPain, priceGiven, latestCustomerMessage, otherQuestionThisTurn, dateSelectedThisTurn, planSelectedThisTurn, closeCtaAcceptedThisTurn, reservationRequestedThisTurn, proactiveMode, consentAskRetryInstruction, reaskAfterOptOut, consentAcceptedThisTurn, inChatConsentAsk, arrivalNight, acceptedAddonIds, followupReopenedThisTurn, usedEmojis, galleryShown, galleryRequestThemes, galleryImagesRemaining, galleryRetryInstruction, advanceQuestionRetryInstruction, quoteRetryInstruction, quoteScenario, brochurePlanId, otherSitePhotoRequest, photoSiteCorrection, priceObjectionThisTurn, transportObjectionThisTurn, pauseSummaryAlreadySent, adOpeningTurn, pendingPriceQuestion, requestedPlanIds, greetingPhotoTurn, quoteRequestedThisTurn, videoRequested, videoLinks, replyLanguage, languageSwitchedThisTurn, returningPriceQuestion } = input;
+   const { skills, lang, collectedFields, salesPhase, customerContext, selectedExperienceId, entryMarker, priorContext, retargetingWithHistory, entryOpeningTurn, returning, leadPain, priceGiven, latestCustomerMessage, otherQuestionThisTurn, dateSelectedThisTurn, planSelectedThisTurn, closeCtaAcceptedThisTurn, unpublishedDateRequested, reservationRequestedThisTurn, proactiveMode, consentAskRetryInstruction, reaskAfterOptOut, consentAcceptedThisTurn, inChatConsentAsk, arrivalNight, acceptedAddonIds, followupReopenedThisTurn, usedEmojis, galleryShown, galleryRequestThemes, galleryImagesRemaining, galleryRetryInstruction, advanceQuestionRetryInstruction, quoteRetryInstruction, quoteScenario, brochurePlanId, otherSitePhotoRequest, photoSiteCorrection, priceObjectionThisTurn, transportObjectionThisTurn, pauseSummaryAlreadySent, adOpeningTurn, pendingPriceQuestion, requestedPlanIds, greetingPhotoTurn, quoteRequestedThisTurn, videoRequested, videoLinks, replyLanguage, languageSwitchedThisTurn, returningPriceQuestion } = input;
 
   const personality = substituteTokens(readPrompt('seller-personality.skill.md'));
   // entry-strategy must precede cold-info-handler: the first-turn handler reads the
@@ -976,14 +994,25 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
   // no site's segment is borrowed while the destination is open: Chivor's copy ("noche en hacienda")
   // is wrong for a Coscuez video. Vehicle codes (C02/C03/H02/H03) arrive with the site already set.
   const segmentSiteId = selectedSiteId;
+  // The campaign's diagnosis question competes with an outstanding price request
+  // once the customer has answered both group and destination.
+  const pendingMenuQuote = pendingPriceQuestion && !priceGiven && !returning && !priceObjectionThisTurn
+    && !sitePending && !pausedPlan && !proactiveMode && !consentAcceptedThisTurn
+    && typeof collectedFields?.personas === 'number' && !collectedPlanId && isPricingAvailable(activeExperience);
   // A return (REGRESO, or a retarget marker with real history) is answered from the history:
   // segment copy is written for a first contact. Live 2026-11-12: the R01 segment now asks a new
   // video viewer what caught their attention, and a returning R01 lead followed it and got quoted.
-  const entrySegment = entryMarker && (!sitePending || segmentSiteId) && !pausedPlan && !returning && !retargetingWithHistory
+  const entrySegment = entryMarker && (!sitePending || segmentSiteId) && !pausedPlan && !returning && !retargetingWithHistory && !pendingMenuQuote
     ? getEntrySegment(skills, activeExperience.id, entryMarker.code, segmentSiteId)
     : null;
   const catalog = renderCatalog(skills, lang ?? 'es');
-  const businessData = renderBusinessData(skills, entrySegment ? entryMarker?.code : null, segmentSiteId);
+  // Before a plan is chosen, plans the customer did not ask for stay out of the segment copy.
+  const segmentSitePlans = activePlans.filter(plan => plan.siteId === segmentSiteId);
+  const hiddenPlanTerms = entrySegment && !collectedPlanId && !entryOpeningTurn
+    ? segmentSitePlans.filter(plan => !displayedPlans(segmentSitePlans, latestCustomerMessage).includes(plan))
+      .flatMap(plan => [shortPlanName(plan.name) ?? plan.name, ...(plan.selectionAliases ?? [])])
+    : [];
+  const businessData = renderBusinessData(skills, entrySegment ? entryMarker?.code : null, segmentSiteId, hiddenPlanTerms);
   const dynamicContext = contextTemplate
     .replace('{{CATALOG}}', catalog)
     .replace('{{BUSINESS_DATA}}', businessData);
@@ -1029,6 +1058,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       // entry-retarget-R01-with-history 53). The explicit token ban is the wording
       // APERTURA DE ANUNCIO has carried in production since 2.5.1.
       runtime.push('RETORNO CON HISTORIAL: el cliente ya escribió antes. Aplica §T2 Retarget de whatsapp-sales: retoma solo lo que CONTEXTO PREVIO y el historial muestran (sin datos, no inventes familiaridad) y una sola pregunta por el freno. Sin presentación. Sin precios, sin $, sin COP, sin totales, sin "desde" y sin anticipo, aunque el CATALOGO los traiga o el cliente los pida: en este turno solo diagnosticas el freno.');
+      runtime.push('Si el cliente ya expresó interés por una ruta en un vehículo concreto, nombra ese vehículo en la primera frase, aunque no haya elegido plan. No basta con recordar el destino o el grupo. Usa solo sus mensajes, nunca deduzcas el vehículo del marcador.');
     }
   }
 
@@ -1161,8 +1191,12 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
         : ' Explica las regiones según SITE_SELECTION, con una diferencia real de cada destino tomada de SITE_SELECTION y CATALOGO; si el cliente o el anuncio ya mostraron un interés, conéctalo con la región que más lo cumple según SITE_SELECTION, sin descartar la otra: elige el cliente. Compara por el lugar: sin un interés en moto, carro, 4x4 o ruta, no describas ningún destino por su vía, el 4x4 o lo offroad. Si el cliente hizo otra pregunta, respóndela en una frase antes.';
       // The answer plus the destination question needs more room than the question alone
       // (live safety answer: 4 required facts + destination = 340-380 chars).
-      const siteLimit = otherQuestionThisTurn ? REPLY_CHAR_LIMIT.siteQuestionWithAnswer : REPLY_CHAR_LIMIT.siteQuestion;
-      runtime.push(`SITIO PENDIENTE: ${siteList}. Confirma destino antes de plan o precio; esa es la única pregunta de este turno.${regionsCue}${otherQuestionThisTurn && meetingPoints ? ` Si pregunta dónde inicia o por salida desde otra ciudad, indica los puntos de inicio según el destino: ${meetingPoints}. No digas solo "el pueblo"; explica que llegar es por cuenta del cliente salvo que pida transporte privado.` : ''}${priceNote} Máximo ${siteLimit} caracteres en total.`);
+      if (otherQuestionThisTurn && SHORT_TRIP_QUESTION.test(latestCustomerMessage ?? '')) {
+        runtime.push(`SITIO PENDIENTE: ${siteList}. Corrige primero la expectativa de cercanía: niega explícitamente que sea una visita corta, da el rango de horas de viaje del CATALOGO y la duración real (${facts.tripLength}). Después una sola pregunta para elegir entre ${joinList(siteShortNames, 'o')}, solo sus nombres. Sin itinerario, puntos de encuentro, planes ni precios. Máximo 240 caracteres en total.`);
+      } else {
+        const siteLimit = otherQuestionThisTurn ? REPLY_CHAR_LIMIT.siteQuestionWithAnswer : REPLY_CHAR_LIMIT.siteQuestion;
+        runtime.push(`SITIO PENDIENTE: ${siteList}. Confirma destino antes de plan o precio; esa es la única pregunta de este turno.${regionsCue}${otherQuestionThisTurn && meetingPoints ? ` Si pregunta dónde inicia o por salida desde otra ciudad, indica los puntos de inicio según el destino: ${meetingPoints}. No digas solo "el pueblo"; explica que llegar es por cuenta del cliente salvo que pida transporte privado.` : ''}${priceNote} Máximo ${siteLimit} caracteres en total.`);
+      }
     }
   }
 
@@ -1185,7 +1219,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     !informationalCloseTurn && !priceGiven && dateSelectedThisTurn && hasConcreteDate && typeof knownPeople === 'number' && lockedPlanId,
   );
   const t3bCloseTurn = Boolean(
-    !informationalCloseTurn && !priceObjectionThisTurn && !closeCtaAcceptedThisTurn && priceGiven && hasConcreteDate && typeof knownPeople === 'number' && lockedPlanId,
+    !input.dateReviewPause && !informationalCloseTurn && !priceObjectionThisTurn && !closeCtaAcceptedThisTurn && priceGiven && hasConcreteDate && typeof knownPeople === 'number' && lockedPlanId,
   );
   // Pushed here, not with the other phase cues, because its wording depends on
   // `t3bCloseTurn`. The generic tail ("Fechas/motivo → solo fechas + 1 pregunta") is right
@@ -1234,11 +1268,8 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
           // re-quoted ("For 2 people, CORE comes to...") in ~half the live EN runs instead of closing.
           ? 'PRECIO YA ENTREGADO: no repitas el total ni $ ni COP, y no cotices otro plan, aunque el cliente elija el plan en este mismo mensaje: el total ya lo vio. No vuelvas a ofrecer fechas. Sigue la variante T3b indicada en ESTADO DE TURNO.'
           : 'PRECIO YA ENTREGADO: no repitas $ ni COP del plan salvo que el cliente pida otra cotización.'
-            + (englishBookingBeforeDay ? '' : ' Fechas/motivo → solo fechas + 1 pregunta.'),
+            + (englishBookingBeforeDay || input.dateReviewPause ? '' : ' Fechas/motivo → solo fechas + 1 pregunta.'),
       );
-      if (pauseSummaryAlreadySent && !t3bCloseTurn) {
-        runtime.push('PAUSA CON RESUMEN YA ENVIADO: el plan y el precio ya están en tus mensajes anteriores. Aplica §T7 "una sola vez": valida la decisión en una frase, sin precio, sin $ ni COP y sin repetir el resumen.');
-      }
     }
   }
   if (priceBeforeCloseTurn) {
@@ -1279,6 +1310,9 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       `ESTADO DE TURNO: T3b. Hay fecha concreta y el precio ya fue entregado. Aplica whatsapp-sales.skill.md §T3b.${depositCue}${incentiveCue}`,
     );
   }
+  if (unpublishedDateRequested) {
+    runtime.push('FECHA NO PUBLICADA: el cliente pidió un día que no está en DATOS y el equipo ya fue avisado en este turno para revisarlo. Dilo así: no está publicada y el equipo la revisa; no la des por disponible, no ofrezcas revisarla (ya está en curso). Puedes nombrar la salida publicada más cercana como alternativa.');
+  }
   if (closeCtaAcceptedThisTurn) {
     runtime.push(`ESTADO DE TURNO: POST-CTA. El cliente aceptó iniciar la validación y la alerta al equipo ya está en curso. Aplica whatsapp-sales.skill.md §POST-CTA. DATO OPERATIVO FALTANTE: ${missingOperationalField}.${depositCue}${incentiveCue}`);
   }
@@ -1287,7 +1321,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
   if (!informationalCloseTurn && !priceObjectionThisTurn && !priceBeforeCloseTurn && !closeCtaAcceptedThisTurn && (asksHowToReserve || salesPhase === 'closing')) {
     runtime.push('INTENCION DE RESERVA: el cliente preguntó cómo continuar. Aplica el turno correspondiente de whatsapp-sales.skill.md según los datos conocidos.');
   }
-  let compactEnglishQuote: string | undefined;
+  let compactQuote: string | undefined;
   if (typeof knownPeople === 'number' && !lockedPlanId && activePlans.length > 1) {
     const sitePlans = menuOrder(activePlans.filter(plan => plan.siteId === selectedSiteId));
     // The ad opener defers a price question until the group is known; once it is, the
@@ -1299,8 +1333,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     const plansToQuote = requestedPlans
       ? (requestedPlans.every((plan): plan is CatalogPlan => !!plan) ? requestedPlans : [])
       : quotablePlans(sitePlans);
-    const pendingQuotes = pendingPriceQuestion && !priceGiven && !returning && !priceObjectionThisTurn && !sitePending && !pausedPlan
-      && !proactiveMode && !consentAcceptedThisTurn && isPricingAvailable(activeExperience) && sitePlans.length > 1
+    const pendingQuotes = pendingMenuQuote && sitePlans.length > 1
       ? plansToQuote.map(plan => ({ plan, quote: calculatePriceQuote(activeExperience, { planId: plan.id, people: knownPeople, transportNeed: 'own' }) }))
       : [];
     const priced = pendingQuotes.flatMap(({ plan, quote }) => (quote
@@ -1318,7 +1351,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       // cue, so the cue states the size limit and asks for one paragraph.
       // Live 2026-11-11 (EN): "Marca/Menciona" was skipped ("I'd go with CORE", no day option),
       // the same miss the options cue had; the obligatory wording fixed it there.
-      const recommendedCue = guidance.recommendedName ? `Obligatorio: escribe la palabra "${recommendedWord(lang)}" junto a ${guidance.recommendedName}. ` : '';
+      const recommendedCue = guidance.recommendedName ? `Obligatorio: conserva la etiqueta "${recommendedWord(lang)}" que trae el total de ${guidance.recommendedName}, junto a su cifra; es una de sus cuatro palabras. ` : '';
       // Clarity before number (2.5.1): one line of what the trip includes, in outcomes, before the
       // totals. The day plan is named only when the lead asked for one day or a lower budget.
       // The first sentence carries the start point too (2.4.0 price turns had it): a separate cue was dropped in live runs.
@@ -1330,21 +1363,30 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
         : '';
       // Order: the recommended overnight plan first. No deposit % here: the payment guard strips any
       // payment clause until a date is confirmed (reply-guard stripPaymentMoveWithoutDate).
-      const totals = priced.map(entry => `${shortPlanName(entry.name) ?? entry.name}: ${formatMoney(entry.total, entry.currency, moneyLang)} ${entry.currency}`).join(' | ');
+      // The model copies this line verbatim, while a separate "write recomendado" instruction was
+      // skipped in 4 of 9 live ES runs (2026-12-14): the catalog's recommended label rides on it.
+      const totals = priced.map(entry => {
+        const name = shortPlanName(entry.name) ?? entry.name;
+        const label = guidance.recommendedName && name === guidance.recommendedName ? ` (${recommendedWord(lang)})` : '';
+        return `${name}: ${formatMoney(entry.total, entry.currency, moneyLang)} ${entry.currency}${label}`;
+      }).join(' | ');
       const priceNoPlanLimit = REPLY_CHAR_LIMIT.priceNoPlan;
       if (lang === 'en' && !dayCue) {
         const start = guidance.meetingPoint ? ` State that the plan starts at ${guidance.meetingPoint}, naming the town${arrivesOnOwn(collectedFields?.transporte) ? ', and that getting there is on your own' : ''}.` : '';
         const recommendation = guidance.recommendedName && plansToQuote.some(plan => shortPlanName(plan.name) === guidance.recommendedName)
-          ? ` Label ${guidance.recommendedName} "recommended".` : '';
+          ? ` Keep the "recommended" label next to ${guidance.recommendedName}'s total; it counts as one of its four words.` : '';
         // The inclusion used to share one clause with the logistics ("one short sentence with
         // logistics and one shared inclusion"), and live EN dropped the inclusion while keeping
         // the logistics, so the figure arrived with no value before it — the 41%-silence shape
         // this turn exists to avoid. It is now its own obligatory sentence with the catalog
         // facts, mirroring the Spanish `valueCue` (live EN 2026-11-24, 87: the reply opened
         // "Chivor it is." and put the inclusions after the amounts).
-        compactEnglishQuote = `PRECIO PEDIDO SIN PLAN: the customer already asked for a price and supplied their group and destination. Give all these totals now, even if the latest message only names the destination. Do not ask another discovery question. Maximum ${priceNoPlanLimit - 30} characters. First, obligatory: one sentence with no figures that says what the plan includes, in the customer's words (${quoteValueFor(activeExperience, selectedSiteId, plansToQuote, facts)}), and then the logistics.${start} Never open with a greeting, an acknowledgment or a restatement of their choice ("Perfect", "Chivor it is"); the amounts come only after that sentence. Next: exact totals for ${groupLabel}: ${totals}.${recommendation} Use at most four words per plan to distinguish it. No other plans, amounts or deposits. End with one short question that helps them choose by what they want: if they already said what matters to them (number of mines, horseback ride, staying overnight, budget), recommend in half a sentence the quoted plan that fits it and ask whether to check availability for the next published date in DATOS (one date, never a list), never what matters more; otherwise ask which of the differences you just gave matters more to them. Keep that question to at most 12 words, without repeating inclusions or amounts, and keep the whole reply within the character limit. Never end with a generic "which one shall we go with?".`;
+        compactQuote = `PRECIO PEDIDO SIN PLAN: the customer already asked for a price and supplied their group and destination. Give all these totals now, even if the latest message only names the destination. Do not ask another discovery question. Maximum ${priceNoPlanLimit - 30} characters. First, obligatory: one sentence with no figures that says what the plan includes, in the customer's words (${quoteValueFor(activeExperience, selectedSiteId, plansToQuote, facts)}), and then the logistics.${start} Never open with a greeting, an acknowledgment or a restatement of their choice ("Perfect", "Chivor it is"); the amounts come only after that sentence. Next: exact totals for ${groupLabel}: ${totals}.${recommendation} Use at most four words per plan to distinguish it. No other plans, amounts or deposits. End with one short question that helps them choose by what they want: if they already said what matters to them (number of mines, horseback ride, staying overnight, budget), recommend in half a sentence the quoted plan that fits it and ask whether to check availability for the next published date in DATOS (one date, never a list), never what matters more; otherwise ask which of the differences you just gave matters more to them. Keep that question to at most 12 words, without repeating inclusions or amounts, and keep the whole reply within the character limit. Never end with a generic "which one shall we go with?".`;
       } else {
-        runtime.push(`PRECIO PEDIDO SIN PLAN: el cliente pidió el precio y ya sabes el grupo. Un solo párrafo, máximo ${priceNoPlanLimit} caracteres. ${startPointCue(guidance.meetingPoint, arrivesOnOwn(collectedFields?.transporte))}${valueCue}${dayCue}Totales para ${groupLabel}, sin transporte: ${totals}. Tras cada total, a lo sumo cuatro palabras con su diferencia; no repitas lo que ya dijo la frase de valor. Copia esas cifras; no sumes ni inventes otras; no menciones anticipo ni porcentajes de pago todavía. ${recommendedCue}En este turno no hagas la diagnosisQuestion del ENTRY_SEGMENT ni un menú sin precios: el cliente pidió el precio. Una sola pregunta, que lo ayude a elegir por lo que busca: si ya dijo qué le importa (cuántas minas, cabalgata, pasar la noche, presupuesto), recomienda en media frase el plan cotizado que encaja con eso y pregunta si les reviso cupo para la próxima fecha publicada en DATOS (una sola, nunca una lista), nunca qué le importa más; si no, pregunta qué le importa más entre las diferencias que acabas de dar. Esa pregunta va en máximo 8 palabras, sin repetir las diferencias, inclusiones ni cifras, y todo el párrafo sigue dentro del máximo de caracteres. Nunca cierres con un "¿con cuál seguimos?" genérico.`);
+        compactQuote = `PRECIO PEDIDO SIN PLAN: el cliente pidió el precio y ya sabes el grupo. Un solo párrafo, máximo ${priceNoPlanLimit} caracteres. ${startPointCue(guidance.meetingPoint, arrivesOnOwn(collectedFields?.transporte))}${valueCue}${dayCue}Totales para ${groupLabel}, sin transporte: ${totals}. Tras cada total, a lo sumo cuatro palabras con su diferencia; no repitas lo que ya dijo la frase de valor. Copia esas cifras; no sumes ni inventes otras; no menciones anticipo ni porcentajes de pago todavía. ${recommendedCue}En este turno no hagas la diagnosisQuestion del ENTRY_SEGMENT ni un menú sin precios: el cliente pidió el precio. Una sola pregunta, que lo ayude a elegir por lo que busca: si ya dijo qué le importa (cuántas minas, cabalgata, pasar la noche, presupuesto), recomienda en media frase el plan cotizado que encaja con eso y pregunta si les reviso cupo para la próxima fecha publicada en DATOS (una sola, nunca una lista), nunca qué le importa más; si no, pregunta qué le importa más entre las diferencias que acabas de dar. Esa pregunta va en máximo 8 palabras, sin repetir las diferencias, inclusiones ni cifras, y todo el párrafo sigue dentro del máximo de caracteres. Nunca cierres con un "¿con cuál seguimos?" genérico.`;
+        if (knownPeople === 1 && !dayCue) {
+          compactQuote += ' El último mensaje completa el destino, no cancela la solicitud de precio. Antes de los totales, una única frase de máximo 24 palabras que reúna inicio, llegada y una inclusión. Omite la introducción al destino. Después solo los totales obligatorios con sus diferencias y la pregunta.';
+        }
       }
     } else {
       // With the destination still open, SITIO PENDIENTE owns this turn's question. "Ask the plan"
@@ -1364,7 +1406,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       // C02 vehicle angle 4/4. Route/vehicle stays mandatory (LESSONS C02/C03 fix); only the
       // kids/family frame depends on the stated group.
       const segmentAngle = entrySegment
-        ? 'Obligatorio: nombra explícitamente en esa frase el ángulo de ruta o vehículo del ENTRY_SEGMENT (su diagnosisQuestion y planMatch); el de niños o familia, solo si el grupo los incluye. Nunca digas "familiar"/"family" si es pareja o viaja solo. '
+        ? 'Obligatorio: nombra explícitamente en esa frase el ángulo de ruta o vehículo del ENTRY_SEGMENT (tomado de su valueHook, diagnosisQuestion o planMatch, sin copiarlas), si lo trae: dilo en la frase del punto de inicio (cómo llegan a ese pueblo en ese vehículo) y haz la pregunta para elegir pensando en esa ruta ("para la ruta en …"); el de niños o familia, solo si el grupo los incluye. Nunca digas "familiar"/"family" si es pareja o viaja solo. '
         : '';
       // Live 2026-11-11 demo: the menu named three plans with no start point, no recommendation
       // and no long-day warning, so the customer chose without knowing what each one implies.
@@ -1379,6 +1421,12 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       const dayCue = shownDayPlans.length > 0
         ? ` ${shownDayPlans.join(' | ')}: di que es un solo día, con ida y regreso el mismo día${shownPlans.length > shownDayPlans.length ? '; va al final, no como plan principal' : ''}.`
         : '';
+      // Live ES CI 2026-12-14 (ad-info-pareja-core-quote 70): the C01 diagnosisQuestion is itself
+      // a three-plan menu naming the day plan, and Spanish copied it verbatim over this cue.
+      const hidesPlans = shownPlans.length < sitePlans.length;
+      const segmentMenuCue = entrySegment
+        ? `Esta lista reemplaza la diagnosisQuestion del ENTRY_SEGMENT: no copies esa pregunta${hidesPlans ? ' ni nombres planes fuera de esta lista' : ''}. `
+        : '';
       const ownArrivalOptions = arrivesOnOwn(collectedFields?.transporte);
       const startCue = guidance.meetingPoint
         ? `${startPointCue(guidance.meetingPoint, ownArrivalOptions)}Obligatorio: abre la respuesta con ese punto de inicio${ownArrivalOptions ? ' y que llegar es por su cuenta' : ''}. `
@@ -1386,7 +1434,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       // Short names only: with "CORE — 2 Dias / 1 Noche (2D/1N)" in the cue the model copied the
       // duration into the menu (release 2.5.0 eval, no-plan-offer-turn2 1/2). The day plan's
       // single day is still said through dayCue.
-      runtime.push(`OPCIONES DE PLAN ESTE TURNO: ${shownPlans.map(plan => shortPlanName(plan.name) ?? plan.name).join(' | ')}. No escribas duraciones como "2 días / 1 noche"; del plan de un día di solo que es un solo día. ${startCue}${segmentAngle}Presenta todas estas opciones por nombre y una diferencia breve de CATALOGO, sin precios. No reduzcas la eleccion a esencial/completa.${recommendedCue}${dayCue} Un solo párrafo, máximo ${REPLY_CHAR_LIMIT.planOptions} caracteres. Una sola pregunta para elegir.`);
+      runtime.push(`OPCIONES DE PLAN ESTE TURNO: ${shownPlans.map(plan => shortPlanName(plan.name) ?? plan.name).join(' | ')}. No escribas duraciones como "2 días / 1 noche"; del plan de un día di solo que es un solo día. ${segmentMenuCue}${startCue}${segmentAngle}Presenta todas estas opciones por nombre y una diferencia breve de CATALOGO, sin precios. No reduzcas la eleccion a esencial/completa.${recommendedCue}${dayCue} Un solo párrafo, máximo ${REPLY_CHAR_LIMIT.planOptions} caracteres. Una sola pregunta para elegir.`);
     }
   }
   // Live 2026-11-01/02: "quiero el plan 2D/1N" was answered "el 2D/1N es CORE" four
@@ -1405,7 +1453,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     const alternative = otherPlans.length > 0
       ? ` Obligatorio en esta misma respuesta: nombra también, en una frase corta, ${otherPlans.map(plan => `${plan.name} (${plan.duration})`).join(' | ')} como alternativa de otra duración.`
       : '';
-    runtime.push(`DURACION COMPARTIDA: ${sameDurationPlans.map(plan => plan.name).join(' | ')} tienen la duración que nombró el cliente. No digas que esa duración es un solo plan: nómbralos todos con su diferencia del CATALOGO, sin precios si no los pidió.${alternative} Mantén una sola pregunta, la del turno.`);
+    runtime.push(`DURACION COMPARTIDA: ${sameDurationPlans.map(plan => shortPlanName(plan.name) ?? plan.name).join(' | ')}. La duración que pidió corresponde a todos estos planes. Esta consulta concreta tiene prioridad sobre la regla de apertura sin menú: en la primera frase escribe TODOS esos nombres con una diferencia breve de cada uno según CATALOGO. Si pidió fechas, da después una salida publicada con día y mes de DATOS. Sin precios si no los pidió.${alternative} Mantén una sola pregunta, la del turno.`);
   }
   // Explicit choice only: a single-plan catalog sets lockedPlanId from "Hola" onward.
   // Close, consent, proactive and other-site turns own their question.
@@ -1695,6 +1743,10 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       ].join(' '),
     );
   }
+  if (input.dateReviewPause && !proactiveMode) {
+    runtime.push('PAUSA DE FECHA: el cliente revisará su agenda y retomará por su cuenta. Reconoce la pausa en una frase breve, sin resumen, precio ni fechas. No menciones cupos, disponibilidad ni reservas, ni siquiera como paso futuro. '
+      + (inChatConsentAsk ? 'Solo añade la pregunta de PERMISO-EN-CHAT.' : 'Termina con punto, sin pregunta ni promesa de contacto.'));
+  }
   if (inChatConsentAsk && !proactiveMode) {
     runtime.push(`FORMATO DE ESTE TURNO: el mensaje visible termina en UNA sola pregunta, la de permiso. La ultima linea de tu respuesta debe ser exactamente:\n${CONSENT_ASK_MARKER}`);
   }
@@ -1769,7 +1821,10 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     const { depositPercent, methodNames } = getPublicPaymentFactsForPlan(skills, activeExperience, lockedPlanId);
     runtime.push(`T8 BEFORE DATE SELECTION: answer how to book first. Explain that the team checks availability and only then does a ${depositPercent}% deposit apply (method names only: ${methodNames.join(', ')}). Explain the process without asking for payment, sharing credentials, or claiming a booking. Use DATOS to ask which published departure works for this plan and month; if none is listed, ask for the preferred date for the team to check.`);
   }
-  if (compactEnglishQuote) runtime.push(compactEnglishQuote);
+  if (compactQuote) runtime.push(compactQuote);
+  if (priceGiven && pauseSummaryAlreadySent && !t3bCloseTurn && !priceObjectionThisTurn && !proactiveMode && !informationalCloseTurn) {
+    runtime.push('PAUSA CON RESUMEN YA ENVIADO: el cliente ya recibió la cotización y el resumen reenviable. Es la pausa repetida de §T7, no la primera. Reconoce su decisión en una frase sin cifras. No vuelvas a resumir ni a mencionar importes, $ o COP. Solo añade la pregunta de permiso si PERMISO-EN-CHAT está activo.');
+  }
   // Last so this inbound-only contract takes precedence over general close/CTA guidance.
   if (!proactiveMode && informationalCloseTurn) {
     if (input.requestedAvailabilityDate) {

@@ -692,6 +692,50 @@ export async function forwardPostHandoffMessage(repos: Repositories, msg: Extrac
   return buildHandedOffReply(repos, msg.from, msg.text);
 }
 
+const BOT_MEDIA_NOTICE_TYPE = 'customer_media_notice';
+const BOT_MEDIA_NOTICE_WINDOW_MS = 60 * 60 * 1000;
+/** Stickers are reactions, not something to answer; documents and receipts have their own relay. */
+const BOT_MEDIA_NOTICE_TYPES: ReadonlySet<ExtractedMessageType> = new Set(['audio', 'image', 'video', 'location', 'contacts', 'unsupported']);
+
+/**
+ * A voice note (or photo, video, location) from a lead the bot is handling gets no bot
+ * reply, and the unanswered-inbound watchdog reads text only. Notify the assigned line,
+ * else the owner, at most once an hour per customer. Notice only: nothing is written to
+ * the customer, and a Telegram failure never costs the stored message.
+ */
+export async function notifyBotModeMedia(repos: Repositories, msg: ExtractedMessage): Promise<boolean> {
+  if (!BOT_MEDIA_NOTICE_TYPES.has(msg.type)) return false;
+  if (repos.isPaused() || repos.optOut.isOptedOut(msg.from)) return false;
+  const chatId = repos.conversation.getAssignment(msg.from)?.assignedAgentChat ?? env.TELEGRAM_CHAT_ID;
+  if (!chatId || !env.TELEGRAM_BOT_TOKEN) return false;
+  const since = new Date(Date.now() - BOT_MEDIA_NOTICE_WINDOW_MS).toISOString();
+  if (repos.ownerAlert.wasAlertedSince(msg.from, BOT_MEDIA_NOTICE_TYPE, since)) return false;
+  const notice = msg.type === 'audio'
+    ? bridgeMessages.dormantBridgeAudioNotice(msg.from)
+    : msg.type === 'image'
+      ? bridgeMessages.dormantBridgeImageNotice(msg.from)
+      : msg.type === 'video'
+        ? bridgeMessages.dormantBridgeVideoNotice(msg.from)
+        : bridgeMessages.dormantBridgeOtherMediaNotice(msg.from, msg.type);
+  try {
+    if ((msg.type === 'audio' || msg.type === 'image') && msg.media) {
+      try {
+        const media = await downloadMedia(msg.media.id);
+        if (msg.type === 'audio') await sendTelegramVoice(chatId, media.buffer, media.mimeType);
+        else await sendTelegramPhoto(chatId, media.buffer, media.mimeType, msg.text || undefined);
+      } catch (err) {
+        logger.warn({ err, phone: msg.from, type: msg.type }, '[WEBHOOK] bot-mode media download/relay failed; sending text notice');
+      }
+    }
+    await sendTelegramMessage(chatId, notice);
+    repos.ownerAlert.insert(msg.from, 'telegram', repos.conversation.getLeadScore(msg.from), BOT_MEDIA_NOTICE_TYPE, notice);
+    return true;
+  } catch (err) {
+    logger.warn({ err, phone: msg.from, type: msg.type }, '[WEBHOOK] bot-mode media notice failed');
+    return false;
+  }
+}
+
 export async function forwardPostHandoffMedia(repos: Repositories, msg: ExtractedMessage): Promise<boolean> {
   if (msg.type === 'text') return false;
   if (!hasRoutingConfig()) return false;
@@ -890,9 +934,7 @@ interface ReplyCarryingImage {
 
 /** A price turn, or a switch to another plan after a quote, shows the plan card. */
 function showsPlanCard(result: ProcessMessageOutput): boolean {
-  // A plan switch keeps its own card; only a pure objection turn is restricted.
-  if (result.priceObjectionThisTurn && !result.planSwitchedAfterQuote) return Boolean(result.quotedPlanId);
-  return result.priceJustGiven || result.planSwitchedAfterQuote === true;
+  return Boolean(result.cardPlanIds?.length);
 }
 
 /**
@@ -910,37 +952,27 @@ function resolveReplyCarryingImage(
   phone: string,
   result: ProcessMessageOutput,
 ): ReplyCarryingImage | null {
-  if (showsPlanCard(result)) {
+  if (result.cardPlanIds?.length) {
     const skills = getSkills();
     // findActiveExperience (not resolveExperience) so an empty catalog degrades to a
     // plain text reply instead of throwing inside the delivery path.
     const experience = findActiveExperience(skills, repos.conversation.getSelectedExperienceId(phone));
     if (!experience) return null;
-    const compared = result.comparedPlanIds ?? [];
-    if (compared.length >= 2) {
-      // Every quoted plan with a card of its own that the customer did not just get.
-      const cards = compared
-        .map(planId => selectPlanImage(getDynamicPlanImages(skills), planId, experience.id))
-        .filter((card): card is NonNullable<typeof card> => card != null && !planCardSentRecently(repos, phone, card));
-      const carrier = cards.at(-1);
-      if (!carrier) return null;
-      return {
-        url: carrier.url,
-        mediaId: carrier.id,
-        flow: 'price_image',
-        fallbackCaption: carrier.caption,
-        leadingCards: cards.slice(0, -1).map(card => ({ url: card.url, mediaId: card.id, caption: card.caption })),
-      };
-    }
-    const planImage = selectPlanImage(
-      getDynamicPlanImages(skills),
-      result.quotedPlanId ?? repos.conversation.getCollectedPlan(phone),
-      experience.id,
-    );
-    // Includes a card the customer already got through `[[FOTOS:plan]]`, whose
-    // claim lives in the gallery namespace rather than under the card id.
-    if (!planImage || planCardSentRecently(repos, phone, planImage)) return null;
-    return { url: planImage.url, mediaId: planImage.id, flow: 'price_image', fallbackCaption: planImage.caption };
+    // The engine's card decision (`selectCardPlans`) is the only source: the stored plan is
+    // never a fallback, because its card under another plan's price is a wrong quote.
+    const images = getDynamicPlanImages(skills);
+    const cards = result.cardPlanIds
+      .map(planId => selectPlanImage(images, planId, experience.id))
+      .filter((card): card is NonNullable<typeof card> => card != null && !planCardSentRecently(repos, phone, card));
+    const carrier = cards.at(-1);
+    if (!carrier) return null;
+    return {
+      url: carrier.url,
+      mediaId: carrier.id,
+      flow: 'price_image',
+      fallbackCaption: carrier.caption,
+      leadingCards: cards.slice(0, -1).map(card => ({ url: card.url, mediaId: card.id, caption: card.caption })),
+    };
   }
   if (result.contextualImage) {
     return {
@@ -1092,6 +1124,8 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
           }
           if (msg.type === 'image' && looksLikePaymentReceipt(repos, msg)) {
             await alertPaymentReceipt(repos, msg);
+          } else {
+            await notifyBotModeMedia(repos, msg);
           }
           return;
         }
@@ -1562,7 +1596,9 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                   ? 'Pidió que lo llamen. Ya tenemos su número.'
                   : result.ownerAlertType === 'child_under_minimum_age'
                     ? 'Viaja un menor de la edad recomendada: el equipo evalúa el caso. Paga cupo completo.'
-                    : undefined;
+                    : result.teamValidationPromised
+                      ? 'El bot le dijo al cliente que el equipo valida su fecha. Confirma el cupo con /chat.'
+                      : undefined;
             const delivered = await sendAlert({
               customerPhone: msg.from,
               score: result.leadScore,

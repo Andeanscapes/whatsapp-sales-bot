@@ -130,7 +130,7 @@ describe('reservation closing regression', () => {
       const result = await turn(ask, 'El equipo debe confirmar si hay cupo para esa fecha.');
       expect(result.ownerAlertType).toBe('reservation_handoff');
       expect(result.bookingIntent).toBe(false);
-      expect(result.availabilityRequest).toEqual({ planId: 'core_2d1n_chivor', date: `${year}-11-28` });
+      expect(result.availabilityRequest).toEqual({ planId: 'core_2d1n_chivor', siteId: 'chivor', date: `${year}-11-28`, published: true });
       expect(repos.conversation.getByPhone(phone)?.collected_date).toBeNull();
       expect(repos.conversation.getMode(phone)).toBe('human_pending');
       expect(mockComplete.mock.lastCall?.[0].systemPrompt).toMatch(/CONSULTA DE CUPO:.*termina con punto.*ofrecer revisarlo/);

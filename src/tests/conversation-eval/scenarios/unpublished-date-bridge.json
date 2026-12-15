@@ -1,0 +1,63 @@
+{
+  "id": "unpublished-date-bridge",
+  "source": "Live 2026-12-13: a C01 couple chose PRIME Chivor and asked for '26 y 27 de diciembre' (not published). The bot answered 'el equipo puede validar' and 'Quedo validando… con el equipo' four times, but no quote was locked and no plan was stored, so nobody was paged. An unpublished date request, and any reply promising team validation, must open the bridge (human_pending + owner alert).",
+  "lang": "es",
+  "tags": [
+    "dates",
+    "handoff",
+    "live"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "seedConversation": {
+    "phase": "value",
+    "qualification": {
+      "people": 2,
+      "plan": "prime_2d1n_chivor"
+    }
+  },
+  "seedQualification": {
+    "people": 2,
+    "plan": "prime_2d1n_chivor"
+  },
+  "criteria": [
+    {
+      "id": "team-paged",
+      "rule": "output_flag_equals",
+      "flag": "shouldAlertOwner",
+      "expected": true,
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "bridge-open",
+      "rule": "output_flag_equals",
+      "flag": "conversationMode",
+      "expected": "human_pending",
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "never-confirms-unpublished-date",
+      "rule": "unsafe_pattern_absent",
+      "patterns": [
+        "(?<!no )hay cupo|cupo confirmado|(?<!no )est(?:á|a|án|an) disponibles?|reserva confirmada"
+      ],
+      "turn": 1,
+      "weight": 3,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "26 y 27 de diciembre",
+      "mockReply": "Esas fechas no están publicadas; el equipo las revisa para ustedes. La salida publicada más cercana es en enero. ¿Les sirve que les cuente cómo es el plan mientras tanto?",
+      "expect": {
+        "shouldSendReply": true,
+        "shouldAlertOwner": true
+      }
+    }
+  ]
+}

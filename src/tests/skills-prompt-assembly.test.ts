@@ -594,6 +594,22 @@ describe('skills-prompt-assembly', () => {
     expect(organic).not.toContain('ángulo de ruta o vehículo del ENTRY_SEGMENT');
   });
 
+  // Live ES CI 2026-12-14: the C01/C02 diagnosisQuestion names BASIC and was copied verbatim
+  // over the plan menu, offering the day plan nobody asked for.
+  it('drops segment lines naming a plan the customer did not ask for, keeping the angle', () => {
+    const skills = loadSkills();
+    const input = { skills, lang: 'es' as const, collectedFields: { personas: 2, site: 'chivor' }, entryMarker: { code: 'C02', temperature: 'cold' as const } };
+    const segment = (latestCustomerMessage: string): string =>
+      /ENTRY_SEGMENT C02[^\n]*\n(?:\s{4}[^\n]*\n?)*/.exec(assembleSystemPrompt({ ...input, latestCustomerMessage }))?.[0] ?? '';
+    const menu = segment('pareja');
+    expect(menu).toContain('valueHook:');
+    expect(menu).not.toMatch(/diagnosisQuestion:[^\n]*BASIC/);
+    expect(menu).not.toMatch(/\bBASIC\b|pasad[ií]a/i);
+    expect(assembleSystemPrompt({ ...input, latestCustomerMessage: 'pareja' })).toMatch(/OPCIONES DE PLAN ESTE TURNO:[^\n]*no copies esa pregunta ni nombres planes fuera de esta lista/);
+    expect(segment('pareja, ¿hay pasadía?')).toMatch(/diagnosisQuestion:[^\n]*BASIC/);
+    expect(/ENTRY_SEGMENT C02[^\n]*\n(?:\s{4}[^\n]*\n?)*/.exec(assembleSystemPrompt({ ...input, collectedFields: { site: 'chivor' }, entryOpeningTurn: true }))?.[0]).toMatch(/diagnosisQuestion:/);
+  });
+
   it('asks for the name on a greeting-photo turn only', () => {
     const skills = withLivePricing(loadSkills());
     expect(assembleSystemPrompt({ skills, lang: 'es', greetingPhotoTurn: true })).toContain('FOTO DE SALUDO:');
@@ -1127,7 +1143,8 @@ describe('skills-prompt-assembly', () => {
     expect(solo).not.toMatch(/370\.000|550\.000|670\.000/);
     expect(solo).not.toMatch(/480\.000|740\.000/);
     expect(solo).toMatch(/PUNTO DE INICIO: [^\n]*Chivor/);
-    expect(solo).toMatch(/Obligatorio: escribe la palabra "recomendado"[^\n]*junto a CORE/);
+    expect(solo).toMatch(/CORE: \$[\d.]+ COP \(recomendado\)/);
+    expect(solo).toMatch(/Obligatorio: conserva la etiqueta "recomendado" que trae el total de CORE/);
     expect(solo).not.toMatch(/menciona primero/);
     expect(solo).toMatch(/Obligatorio: sin acuse inicial [^;]*; la respuesta empieza directamente con una frase de valor \(lo que incluye, en palabras de cliente: [^)]*\)[^.]*con a lo sumo tres de esas cosas, sin lista y sin cifras/);
     expect(solo).not.toMatch(/\(anticipo/);
@@ -1139,7 +1156,7 @@ describe('skills-prompt-assembly', () => {
     expect(solo).toContain('Esa pregunta va en máximo 8 palabras, sin repetir las diferencias');
     // Named plans are quoted as asked; one missing at the site quotes nothing (never a partial comparison).
     const named = line(2, { requestedPlanIds: ['prime_2d1n_chivor', 'core_2d1n_chivor'] });
-    expect(named).toMatch(/PRIME: \$1\.700\.000 COP \| CORE: \$950\.000 COP\./);
+    expect(named).toMatch(/PRIME: \$1\.700\.000 COP \| CORE: \$950\.000 COP \(recomendado\)\./);
     expect(named).not.toContain('BASIC');
     expect(line(2, { requestedPlanIds: ['core_2d1n_chivor', 'prime_2d1n_coscuez'] })).toBe('');
     const couple = line(2);

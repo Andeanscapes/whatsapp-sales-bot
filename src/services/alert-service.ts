@@ -8,6 +8,7 @@ import { bridgeMessages } from './bridge-messages.js';
 import { RESERVATION_ALERT_COOLDOWN_MS } from './constants.js';
 import { formatAdReferral } from './ad-referral.js';
 import { formatChildAges } from './qualification-format.js';
+import type { AvailabilityRequest } from './types.js';
 
 const ALERT_FETCH_TIMEOUT_MS = 10_000;
 const MAX_ALERT_LENGTH = 4_000;
@@ -15,7 +16,7 @@ const MAX_ALERT_LENGTH = 4_000;
 let startupWarned = false;
 
 export interface AlertRequest {
-  availabilityRequest?: { planId: string; date: string };
+  availabilityRequest?: AvailabilityRequest;
   customerPhone: string;
   score: number;
   intent: string;
@@ -99,7 +100,7 @@ export async function sendAlert(request: AlertRequest, repos: Repositories): Pro
     : request.score >= env.URGENT_LEAD_THRESHOLD ? 'urgent' : 'hot';
   const repeatableReservationAlert = alertType === 'reservation_handoff' || alertType === 'reservation_intent' || alertType === 'payment_received';
   const ledgerType = request.availabilityRequest
-    ? `availability_check:${request.availabilityRequest.planId}:${request.availabilityRequest.date}`
+    ? `availability_check:${request.availabilityRequest.planId ?? request.availabilityRequest.siteId ?? 'sin_sitio'}:${request.availabilityRequest.date}`
     : alertType === 'payment_superseded' && request.paymentId
       ? `payment_superseded:${request.paymentId}`
       : alertType;
@@ -139,7 +140,13 @@ export async function sendAlert(request: AlertRequest, repos: Repositories): Pro
     .replace('{{transportNeed}}', request.transport ?? 'unknown')
     .replace('{{lastMessage}}', request.message);
   if (request.reason) body = `${body}\n\n⚠️ ${request.reason}`;
-  if (request.availabilityRequest) body = `${body}\n\nConsulta de cupo (sin reserva): ${request.availabilityRequest.planId} · ${request.availabilityRequest.date}`;
+  if (request.availabilityRequest) {
+    const { planId, siteId, date, published } = request.availabilityRequest;
+    const target = planId ?? siteId ?? 'sitio sin elegir';
+    body = published
+      ? `${body}\n\nConsulta de cupo (sin reserva): ${target} · ${date}`
+      : `${body}\n\n📅 Fecha NO publicada solicitada: ${date} · ${target}. Solo el equipo puede confirmarla.`;
+  }
   const storedContext = storedLeadContext(repos, request.customerPhone);
   if (storedContext) body = `${body}\n\n${storedContext}`;
 

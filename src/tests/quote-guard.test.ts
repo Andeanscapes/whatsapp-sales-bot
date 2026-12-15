@@ -44,6 +44,13 @@ describe('quote guard', () => {
     expect(mismatches(reply, 'chivor', [1, 3, 4])).toEqual([]);
   });
 
+  it('a one-traveller sentence never carries a couple figure (live 2026-12-13)', () => {
+    expect(mismatches('Para 1 persona: BASIC pasadía queda en *$480.000* y CORE 2 días/1 noche en *$950.000*.', 'chivor', [1])).toEqual([950000]);
+    expect(mismatches('Para 1 persona, CORE queda en *$950.000*.', 'chivor', [])).toEqual([950000]);
+    expect(mismatches('Para 1 persona, CORE queda en *$620.000*.', 'chivor', [1])).toEqual([]);
+    expect(mismatches('Viajando solo, CORE queda en $620.000; en pareja, $950.000.', 'chivor', [1])).toEqual([]);
+  });
+
   it('binds a figure to the plan the sentence names: BASIC total under PRIME is blocked', () => {
     expect(mismatches('Para 3 personas, PRIME queda en $1.110.000 COP.', 'chivor', [3])).toEqual([1110000]);
     expect(mismatches('Para 3 personas, BASIC queda en $1.110.000 COP.', 'chivor', [3])).toEqual([]);

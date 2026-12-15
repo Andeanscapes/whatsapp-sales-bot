@@ -3180,7 +3180,7 @@ describe('processMessage', () => {
     ])('%s: quotes exactly the named plans once the destination is chosen', async (_lang, phone, ask) => {
       const prompt = await runTwoTurns(phone, ask, 'Chivor');
       const cue = prompt.match(/PRECIO PEDIDO SIN PLAN:[^\n]*/)?.[0] ?? '';
-      expect(cue).toMatch(/CORE: \$950[.,]000 COP \| PRIME: \$1[.,]700[.,]000 COP\./);
+      expect(cue).toMatch(/CORE: \$950[.,]000 COP \((?:recomendado|recommended)\) \| PRIME: \$1[.,]700[.,]000 COP\./);
       expect(cue).not.toContain('BASIC');
       const runtime = prompt.split('\nRUNTIME:').at(-1) ?? '';
       expect(runtime).not.toContain('OPCIONES DE PLAN ESTE TURNO');
@@ -3195,7 +3195,7 @@ describe('processMessage', () => {
 
     it('a bare "para 2" in the price question is the group, so the comparison is quoted', async () => {
       const prompt = await runTwoTurns('573001118817', 'Core y prime, cuanto vale cada uno para 2?', 'Chivor');
-      expect(prompt).toMatch(/PRECIO PEDIDO SIN PLAN:[^\n]*CORE: \$950\.000 COP \| PRIME: \$1\.700\.000 COP\./);
+      expect(prompt).toMatch(/PRECIO PEDIDO SIN PLAN:[^\n]*CORE: \$950\.000 COP \(recomendado\) \| PRIME: \$1\.700\.000 COP\./);
     });
 
     // A date range is not a group: "para 15 y 16" once read as 15 people → large-group handoff.
