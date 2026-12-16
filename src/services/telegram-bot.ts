@@ -38,6 +38,7 @@ import { followupRetryHandler } from '../commands/followup-retry.command.js';
 import { followupStatusHandler } from '../commands/followup-status.command.js';
 import { followupDigestHandler } from '../commands/followup-digest.command.js';
 import { errorsHandler } from '../commands/errors.command.js';
+import { llmAutoHandler, llmHealthHandler, llmReportHandler, llmStatusHandler, llmUseHandler } from '../commands/llm.command.js';
 import { replayskippedHandler } from '../commands/replayskipped.command.js';
 import { isAllowedTelegramChat, isBridgeTelegramChat, isOwnerChat } from './lead-routing.js';
 import { sendBridgeReply, sendBridgeMedia } from './bridge-service.js';
@@ -946,6 +947,46 @@ export function registerCommands(): void {
     usage: '[tipo] [horas]',
     ownerOnly: true,
     handler: errorsHandler,
+  });
+
+  registerCommand({
+    name: 'llmstatus',
+    description: 'Modelos IA activos, disponibilidad, gasto OpenAI y cambios',
+    usage: '',
+    ownerOnly: true,
+    handler: llmStatusHandler,
+  });
+
+  registerCommand({
+    name: 'llmuse',
+    description: 'Forzar el modelo de respuesta (sin reiniciar)',
+    usage: '<deepseek|luna|terra>',
+    ownerOnly: true,
+    handler: llmUseHandler,
+  });
+
+  registerCommand({
+    name: 'llmauto',
+    description: 'Quitar el modelo forzado y volver al .env',
+    usage: '',
+    ownerOnly: true,
+    handler: llmAutoHandler,
+  });
+
+  registerCommand({
+    name: 'llmhealth',
+    description: 'Probar claves y acceso a modelos IA',
+    usage: '',
+    ownerOnly: true,
+    handler: llmHealthHandler,
+  });
+
+  registerCommand({
+    name: 'llmreport',
+    description: 'Uso, costo, latencia y embudo por modelo IA',
+    usage: '[dias]',
+    ownerOnly: true,
+    handler: llmReportHandler,
   });
 
   registerCommand({

@@ -45,7 +45,7 @@
       "weight": 2,
       "critical": true,
       "patterns": [
-        "weekend|Saturday to Sunday"
+        "weekend|Saturday[- ]to[- ]Sunday"
       ]
     },
     {

@@ -747,6 +747,17 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       10 min grace, 24h lookback, bot-mode only) pages the owner and **never** writes
       to a customer, so it is not an outbound path (invariant 10). Timer callbacks
       must `.catch`: an unhandled rejection exits the process.
+    - **A team alert is never dropped** (2026-12-16: a 2-minute Telegram outage lost a
+      reservation handoff while the customer waited). `sendAlert` retries once in-turn
+      on a transient failure (timeout, network, 429, 5xx; ~3s), then queues the alert in
+      `owner_alert_outbox` (one open row per lead and type). `startAlertRetryLoop`
+      (30s tick, plus once at boot) retries every minute for 24h with the
+      "⏰ Alerta retrasada (HH:MM)" prefix, writes `owner_alerts` on delivery, drops the
+      row when a person already holds the lead, the customer opted out, or the same
+      type was sent since, and abandons with a critical `alert_send` after 24h. The
+      same loop pages any `human_pending` lead (since `human_pending_at`, 2-min grace)
+      with no alert sent or queued. Telegram only: never a customer outbound. A lost
+      Telegram response can produce a duplicate alert; that is preferred to a lost lead.
     - **Errors are readable from Telegram.** `/errors [tipo] [horas]` (owner, plain
       text, capped under Telegram's 4096) and the `/status` 24h error summary. The
       startup notice reports the last critical error of the previous process and a
@@ -759,7 +770,7 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
 - The existing tests in `src/tests/` are the regression safety net. Never weaken them.
 - Simulate snapshot at `npm run simulate -- "Hola, cuanto vale el tour?"` must produce identical output unless explicitly noted.
 - Never use `any`. Never weaken existing zod/HMAC/pino-redact configs.
-- Never log `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY`, `ADMIN_SECRET`, `WHATSAPP_APP_SECRET`, or `TELEGRAM_BOT_TOKEN`.
+- Never log `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, `ADMIN_SECRET`, `WHATSAPP_APP_SECRET`, or `TELEGRAM_BOT_TOKEN`.
 - Bind Fastify to `127.0.0.1` only. No external port binding.
 
 18. **Every COP figure the customer sees comes from the calculator** (P0 2026-11-26).
@@ -781,6 +792,33 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       half-couple rate). Live 2026-12-13 "Para 1 persona … CORE en $950.000" passed because
       couple totals were allowed in every sentence.
     - `/payment` never re-sends a pending link that no longer matches the current quote.
+
+19. **Every LLM call goes through the router; no service names a provider** (2026-12-15).
+    `runRoutedCompletion` (`src/services/llm/llm-router.ts`) is the only caller of the
+    Chat Completions and OpenAI Responses transports; routes come from `resolveLlmRoute`
+    (`llm-routing.ts`): provider budget > `/llmuse` override (replies only) > sticky
+    experiment arm (replies only) > env default per purpose. Runbook: `docs/llm-providers.md`.
+    - **A new model is configuration, never code** (2026-12-16). Any OpenAI-compatible
+      Chat Completions endpoint is an `LLM_CUSTOM_*` slot or an `LLM_MODELS_FILE`/`_JSON`
+      registry entry (`src/config/llm-registry.ts`). Adapters exist per protocol, not per
+      provider. A paid model without prices fails startup; `http://` only to a local host;
+      redirects are refused so a key never reaches an unconfigured host; registry keys come
+      from a dedicated `*_API_KEY` variable named by `apiKeyEnv`, never from the JSON.
+    - **The system prompt is never trimmed to fit a model.** Fit history independently for
+      each provider attempt. Skip `context_overflow` before claiming a circuit or recording
+      usage; try a different eligible fallback if available.
+    - At most two provider attempts per generation (fallback model, else a same-model retry
+      for replies). The engine's single corrective rewrite (invariant 8) stays one extra
+      generation, never more. Failover is a transport fallback, never a way around a
+      safety refusal or a guard.
+    - Every attempt is one `ai_usage` row via `recordLlmAttempt`, priced with the model that
+      ran. The delivered reply stores `messages.llm_usage_id`; only the main LLM return sets
+      `llmGeneration`, so a fixed fallback never claims a model.
+    - Experiment assignment is sticky (`llm_experiment_assignments`) and recorded even when
+      an override, budget cap or outage serves another model. Reports keep "assigned" and
+      "served" apart; never attribute a fallback reply to the assigned arm.
+    - Same prompt assembly, catalog, calculator and guards for every provider: a provider
+      switch must not change any business rule. Never log `OPENAI_API_KEY`.
 
 ## Implementation phases (do in order)
 
@@ -931,6 +969,10 @@ columns from the old feature remain in place and are ignored.
   ENV_FILE=/dev/null` plus the `conversation-eval-llm` job env from `ci.yml` and your
   `DEEPSEEK_API_KEY`, and `DYNAMIC_SKILL_URL` unset. Release 2.3.0: four local passes
   in a row, three CI failures, until the runs used the CI env.
+  **CI is pinned to DeepSeek, which is also the production default** (Terra trial
+  2026-12-16: same quality, ~40x cost, OpenAI cache 0%). `ci.yml`, `test:ci` and the vitest
+  env set `LLM_*_MODEL=deepseek` and an empty `OPENAI_API_KEY`. Switching production to an
+  OpenAI model needs a local `pr` pass with it first: see `docs/llm-providers.md` §2 and §4.
 - `npm run eval:conversations` — deterministic conversation-eval pack (90 Spanish scenarios plus their 90 English twins, mocked).
 - `... eval:conversations:llm-bot -- --tag release-2.5.1` — runs only the scenarios with that tag (live, same CI env). `--scenario <id>` runs one; a full live pass is the release gate.
 - `npm run eval:conversations:llm-bot` — live LLM quality suite, Spanish (64 `live`-tagged
@@ -1081,7 +1123,7 @@ without having seen a real exit code.
 ## Security rules
 
 - Never commit `.env` values.
-- Never log `WHATSAPP_ACCESS_TOKEN` or `DEEPSEEK_API_KEY`.
+- Never log `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY` or `OPENAI_API_KEY`.
 - Bind Fastify to `127.0.0.1` only.
 - Use systemd hardening (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`).
 - Set `/etc/andean-whatsapp-bot.env` permissions to `600`.

@@ -26,6 +26,13 @@ export default defineConfig({
       PARTNER_NAME: 'Test Partner',
       OWNER_PERSONAL_WHATSAPP_NUMBER: '573000000000',
       DEEPSEEK_API_KEY: 'test',
+      // Tests always run on DeepSeek: a real key in .env.dev would otherwise route
+      // them to Terra (the production default). Tests that need OpenAI set it themselves.
+      OPENAI_API_KEY: '',
+      LLM_PRIMARY_MODEL: 'deepseek',
+      LLM_ANALYZER_MODEL: 'deepseek',
+      LLM_FOLLOWUP_MODEL: 'deepseek',
+      LLM_FALLBACK_MODEL: 'deepseek',
       TELEGRAM_CHAT_ID: 'test-owner-chat',
     },
   },

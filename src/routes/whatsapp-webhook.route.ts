@@ -1492,6 +1492,8 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                 body: result.reply,
                 created_at: new Date().toISOString(),
                 ...(consentAskId ? { whatsapp_message_id: consentAskId } : {}),
+                llm_usage_id: result.llmGeneration?.usageId ?? null,
+                reply_source: result.llmGeneration ? 'llm' : 'fixed',
               });
               if (consentAskId) {
                 repos.followupSubscription.ensureExists(msg.from);
@@ -1500,6 +1502,15 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
               if (result.outboundDateAction === 'asked') repos.conversation.setDateAsked(msg.from);
               if (result.outboundDateAction === 'options_offered') repos.conversation.setDateOptionsOffered(msg.from);
             });
+            logger.info({
+              turnId: msg.id,
+              replySource: result.llmGeneration ? 'llm' : 'fixed',
+              provider: result.llmGeneration?.provider ?? null,
+              model: result.llmGeneration?.alias ?? null,
+              assignedModel: result.llmGeneration?.assignedModel ?? null,
+              experimentId: result.llmGeneration?.experimentId ?? null,
+              usageId: result.llmGeneration?.usageId ?? null,
+            }, '[LLM_DELIVERY] reply stored');
 
             // Only when the plan card did NOT already carry the reply as its caption
             // (reply too long to caption, or no claim available). Otherwise this
@@ -1612,15 +1623,14 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
               reason: alertReason,
             }, repos);
             // sendAlert() returning false means every configured channel (assigned
-            // line, fallback owner chat, or ALERT_CHANNEL) failed to deliver — the
-            // owner never learns about this lead. That must not fail silently: log
-            // it as a system error (critical pages the owner via a separate ops
-            // channel, deduped hourly) with routing context but no secrets.
+            // line, fallback owner chat, or ALERT_CHANNEL) failed, including its
+            // in-turn retry. The alert is queued and retried every minute
+            // (owner_alert_outbox); the failure is still logged as critical.
             if (!delivered) {
               logSystemError(
                 'alert_send',
                 'critical',
-                new Error('Owner alert produced no delivered channel'),
+                new Error('Owner alert not delivered; queued for retry every minute'),
                 { phone: msg.from, alertType: result.ownerAlertType, alertChannel: env.ALERT_CHANNEL },
               );
             }

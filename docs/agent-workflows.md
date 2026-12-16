@@ -144,7 +144,7 @@ tail's exit code, so a failing gate looks green. Run gates bare or capture
 - Business facts live in `src/data/*.skill.json` — never hardcode in TypeScript
 - Use `product-registry.ts` to access product data
 - All DB access through `src/db/repositories/`
-- DeepSeek is live reply source; deterministic code handles safety/guards
+- The LLM (DeepSeek or OpenAI via `llm-router.ts`) is the live reply source; deterministic code handles safety/guards
 - Prompt assembly only via `skills-prompt-assembly.ts` (no bypass)
 - QUOTE LOCK in RUNTIME beats manual individual/couple arithmetic for group totals;
   it only appears for a plan the customer actually settled, and its "deliver the total
@@ -157,7 +157,7 @@ tail's exit code, so a failing gate looks green. Run gates bare or capture
 - Conversation is natural-inbound only; automated outbound is limited to the three
   gated paths in `followup-service.ts` (one-shot template, consent ask, recurring
   template). The consent ask is the only model-written outbound
-- Never log: `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY`, `WHATSAPP_APP_SECRET`, `TELEGRAM_BOT_TOKEN`
+- Never log: `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, `WHATSAPP_APP_SECRET`, `TELEGRAM_BOT_TOKEN`
 - Bind Fastify to `127.0.0.1`
 - Never use `any`
 - One concern per PR

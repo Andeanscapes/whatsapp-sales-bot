@@ -45,9 +45,27 @@ export interface ProcessMessageInput {
   followupReopenedThisTurn?: boolean;
 }
 
+/** The LLM generation an outbound reply came from (model attribution for reports). */
+export interface LlmGenerationRef {
+  servedModel: string | null;
+  usageId: number | null;
+  provider: string;
+  model: string;
+  alias: string;
+  assignedModel: string | null;
+  experimentId: string | null;
+  routeSource: string;
+}
+
 export interface ProcessMessageOutput {
   reply: string;
   shouldSendReply: boolean;
+  /**
+   * Set only when `reply` is the model's text (the main LLM return). Absent on fixed
+   * fallbacks and early returns, so a delivered row never claims a model that did not
+   * write it.
+   */
+  llmGeneration?: LlmGenerationRef;
   leadScore: number;
   usedAi: boolean;
   shouldAlertOwner: boolean;

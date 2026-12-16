@@ -4,6 +4,7 @@ import { getLineById, getRoutingConfig } from '../services/lead-routing.js';
 import { getReportExcludedPhones } from '../services/report-exclusions.js';
 import { getWebhookStats } from '../services/webhook-stats.js';
 import type { CommandContext } from './index.js';
+import { llmRoutingSummaryLines } from './llm.command.js';
 
 function lineLabel(lineId: string): string {
   if (lineId === 'unassigned') return 'Sin asignar';
@@ -58,6 +59,9 @@ function errorsSection(ctx: CommandContext): string {
     lines.push(`• \`${type}\`: ${n}`);
   }
   if (pendingQuarantine > 0) lines.push(`• En cuarentena: ${pendingQuarantine} (/replayskipped)`);
+  const outbox = ctx.repos.ownerAlertOutbox.countOpen();
+  if (outbox.pending > 0) lines.push(`• Alertas al equipo en reintento: ${outbox.pending}`);
+  if (outbox.abandonedLast24h > 0) lines.push(`• Alertas al equipo NO entregadas (24h): ${outbox.abandonedLast24h}`);
   if (rows.length > 0) lines.push('Detalle: /errors');
   return lines.join('\n');
 }
@@ -95,6 +99,7 @@ export async function statusHandler(ctx: CommandContext): Promise<string> {
   ];
 
   parts.push(byLineSection(byLine));
+  parts.push(['', '*Modelos IA* (/llmstatus)', ...llmRoutingSummaryLines(ctx.repos)].join('\n'));
   parts.push(webhookSection());
   parts.push(errorsSection(ctx));
   parts.push('', '_Usa /report para detalle completo._');

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { DeepSeekLlmClient } from '../services/llm/deepseek-llm-client.js';
+import { RoutedLlmClient } from '../services/llm/routed-llm-client.js';
 import { llmTurnSchema } from '../services/llm/llm-client.js';
 
 const llmInput = {
@@ -157,13 +157,13 @@ describe('LlmTurn schema (prompt↔client contract)', () => {
   });
 });
 
-describe('DeepSeekLlmClient', () => {
+describe('RoutedLlmClient', () => {
   it('sends plain-text request (no JSON mode) and disables thinking', async () => {
     const plainReply = 'Ana, el plan 2D/1N en pareja sale en $1,000,000 COP.';
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(apiResponse(plainReply));
     vi.stubGlobal('fetch', fetchMock);
 
-    const client = new DeepSeekLlmClient(false);
+    const client = new RoutedLlmClient(false);
     const result = await client.complete(llmInput);
 
     expect(result?.turn.reply).toContain('$1,000,000');
@@ -181,14 +181,22 @@ describe('DeepSeekLlmClient', () => {
       .mockResolvedValueOnce(apiResponse(plainReply));
     vi.stubGlobal('fetch', fetchMock);
 
-    const client = new DeepSeekLlmClient(true);
+    const client = new RoutedLlmClient(true);
     const onAttempt = vi.fn();
     const result = await client.complete({ ...llmInput, onAttempt });
 
     expect(result?.turn.reply).toBe(plainReply);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(onAttempt).toHaveBeenNthCalledWith(1, { tokens: { prompt: 10, completion: 5, cached: 0 }, success: false });
-    expect(onAttempt).toHaveBeenNthCalledWith(2, { tokens: { prompt: 10, completion: 5, cached: 0 }, success: true });
+    expect(onAttempt).toHaveBeenNthCalledWith(1, {
+      tokens: { prompt: 10, completion: 5, cached: 0 },
+      success: false,
+      llm: expect.objectContaining({ provider: 'deepseek', alias: 'deepseek', attemptNumber: 1, attemptKind: 'primary', failure: 'empty' }),
+    });
+    expect(onAttempt).toHaveBeenNthCalledWith(2, {
+      tokens: { prompt: 10, completion: 5, cached: 0 },
+      success: true,
+      llm: expect.objectContaining({ provider: 'deepseek', alias: 'deepseek', attemptNumber: 2, attemptKind: 'retry', fallbackReason: 'empty', failure: null }),
+    });
     const body0 = requestBody(fetchMock, 0);
     const body1 = requestBody(fetchMock, 1);
     expect(body0.response_format).toBeUndefined();
@@ -202,7 +210,7 @@ describe('DeepSeekLlmClient', () => {
       .mockResolvedValueOnce(apiResponse(''));
     vi.stubGlobal('fetch', fetchMock);
 
-    const client = new DeepSeekLlmClient(true);
+    const client = new RoutedLlmClient(true);
     const result = await client.complete(llmInput);
 
     expect(result).toBeNull();
@@ -215,7 +223,7 @@ describe('DeepSeekLlmClient', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await new DeepSeekLlmClient(false).complete(llmInput);
+    const result = await new RoutedLlmClient(false).complete(llmInput);
 
     expect(result).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -228,13 +236,14 @@ describe('DeepSeekLlmClient', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const onAttempt = vi.fn();
-    const result = await new DeepSeekLlmClient(true).complete({ ...llmInput, onAttempt });
+    const result = await new RoutedLlmClient(true).complete({ ...llmInput, onAttempt });
 
     expect(result?.turn.reply).toBe('Respuesta completa y segura.');
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(onAttempt).toHaveBeenNthCalledWith(1, {
       tokens: { prompt: 10, completion: 800, cached: 0 },
       success: false,
+      llm: expect.objectContaining({ provider: 'deepseek', attemptNumber: 1, failure: 'truncated', finishReason: 'length' }),
     });
   });
 
@@ -243,7 +252,7 @@ describe('DeepSeekLlmClient', () => {
     vi.stubGlobal('fetch', fetchMock);
     const chunk = (label: string) => `${label}:${'x'.repeat(4_990)}`;
 
-    await new DeepSeekLlmClient(false).complete({
+    await new RoutedLlmClient(false).complete({
       ...llmInput,
       history: [
         { role: 'user' as const, content: chunk('oldest') },
@@ -266,7 +275,7 @@ describe('DeepSeekLlmClient', () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(apiResponse(plainReply));
     vi.stubGlobal('fetch', fetchMock);
 
-    const client = new DeepSeekLlmClient(false);
+    const client = new RoutedLlmClient(false);
     const result = await client.complete(llmInput);
 
     expect(result?.turn.reply).toBe(plainReply);
@@ -282,7 +291,7 @@ describe('DeepSeekLlmClient', () => {
 
 describe('customer_message delimiter sanitization', () => {
   it('strips user-supplied closing delimiter tag from the message', async () => {
-    const client = new DeepSeekLlmClient();
+    const client = new RoutedLlmClient();
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(apiResponse('No problem!'));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -303,7 +312,7 @@ describe('customer_message delimiter sanitization', () => {
   });
 
   it('passes normal messages through unchanged', async () => {
-    const client = new DeepSeekLlmClient();
+    const client = new RoutedLlmClient();
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(apiResponse('Hi there!'));
     vi.stubGlobal('fetch', fetchMock);
 

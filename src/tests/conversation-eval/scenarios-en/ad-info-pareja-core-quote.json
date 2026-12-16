@@ -24,7 +24,7 @@
       "id": "menu-own-arrival",
       "rule": "reply_must_match",
       "patterns": [
-        "on your own|on you\\b|up to you|your own (?:way|car|vehicle|transport)|by yourselves|by bus"
+        "on your own|on you\\b|up to you|your own (?:way|car|vehicle|transport)|by yourselves|by bus|independently|(?:arrange|make) your own (?:way|trip|journey)|your own (?:journey|trip)"
       ],
       "turn": 2,
       "weight": 2,
@@ -120,7 +120,7 @@
       "id": "quote-own-arrival",
       "rule": "reply_must_match",
       "patterns": [
-        "on your own|on you\\b|up to you|your own (?:way|car|vehicle|transport)"
+        "on your own|on you\\b|up to you|your own (?:way|car|vehicle|transport)|independently|(?:arrange|make) your own (?:way|trip|journey)|your own (?:journey|trip)"
       ],
       "turn": 3,
       "weight": 1,

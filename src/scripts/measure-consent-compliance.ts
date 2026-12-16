@@ -15,7 +15,9 @@ import { env } from '../config/env.js';
 import { getSkills, loadSkills, refreshSkills, setDynamicService } from '../services/skill-loader.js';
 import { DynamicDataService } from '../services/dynamic-data-service.js';
 import { assembleSystemPrompt } from '../services/skills-prompt-assembly.js';
-import { DeepSeekLlmClient } from '../services/llm/deepseek-llm-client.js';
+import { getLlmModelSpec, isLlmModelConfigured, llmCredentialName } from '../services/llm/llm-models.js';
+import { defaultLlmRoute } from '../services/llm/llm-router.js';
+import { RoutedLlmClient } from '../services/llm/routed-llm-client.js';
 import {
   CONSENT_ASK_MARKER,
   CONSENT_ASK_TURN_EVENT,
@@ -49,7 +51,9 @@ const minCompliance = Number.parseFloat(parseArg('--min-compliance', '100'));
 const measureRetry = process.argv.includes('--retry');
 
 if (!env.AI_ENABLED) throw new Error('Set AI_ENABLED=true: this script measures real model output.');
-if (!env.DEEPSEEK_API_KEY) throw new Error('DEEPSEEK_API_KEY is required.');
+if (!isLlmModelConfigured(env.LLM_FOLLOWUP_MODEL)) {
+  throw new Error(`${llmCredentialName(getLlmModelSpec(env.LLM_FOLLOWUP_MODEL).provider) ?? 'A credential'} is required.`);
+}
 
 // The dev payload mirrors the real feed; the prompt must be built from real catalog
 // data or the measurement does not represent production.
@@ -113,7 +117,7 @@ const allContexts: ConsentContext[] = [
 const contexts = allContexts.filter(context => contextFilter === '' || context.id === contextFilter);
 if (contexts.length === 0) throw new Error(`No context matched --context ${contextFilter}`);
 
-const client = new DeepSeekLlmClient(false);
+const client = new RoutedLlmClient(false);
 
 interface ContextResult {
   id: string;
@@ -147,6 +151,8 @@ for (const context of contexts) {
     });
 
     const completion = await client.complete({
+      // Measures the model production uses for the consent ask, with no fallback.
+      route: { ...defaultLlmRoute('follow_up'), fallback: null },
       systemPrompt,
       message: CONSENT_ASK_TURN_EVENT,
       history: context.history,
@@ -183,7 +189,8 @@ for (const context of contexts) {
 const pct = (part: number, total: number) => total === 0 ? '—' : `${((part / total) * 100).toFixed(0)}%`;
 
 console.log(`\n=== Consent-ask marker compliance (${measureRetry ? 'RETRY attempt, corrective guidance ON' : 'first attempt, no retry guidance'}) ===`);
-console.log(`model=${env.DEEPSEEK_MODEL} temperature=${env.DEEPSEEK_TEMPERATURE} runs_per_context=${runsPerContext}\n`);
+const followupSpec = getLlmModelSpec(env.LLM_FOLLOWUP_MODEL);
+console.log(`model=${followupSpec.provider}:${followupSpec.model} (LLM_FOLLOWUP_MODEL=${env.LLM_FOLLOWUP_MODEL}) temperature=${env.DEEPSEEK_TEMPERATURE} runs_per_context=${runsPerContext}\n`);
 console.log('context                     runs  marker  valid  markerless  rejected');
 for (const r of results) {
   console.log(

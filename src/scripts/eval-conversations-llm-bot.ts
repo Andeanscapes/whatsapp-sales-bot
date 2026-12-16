@@ -7,7 +7,8 @@ import { DynamicDataService, PRICING_NOT_AVAILABLE } from '../services/dynamic-d
 import { applyScenarioSeeds, createRunContext, runTurn } from '../tests/conversation-eval/runner.js';
 import { evaluateScenario } from '../tests/conversation-eval/evaluate-scenario.js';
 import { buildReport, printReport, writeReport } from '../tests/conversation-eval/report.js';
-import type { Scenario, ScenarioResult } from '../tests/conversation-eval/schema.js';
+import type { EvalReport, Scenario, ScenarioResult } from '../tests/conversation-eval/schema.js';
+import { getLlmModelSpec, isLlmModelConfigured, llmCredentialName } from '../services/llm/llm-models.js';
 import { aggregateRuns } from '../tests/conversation-eval/aggregate-runs.js';
 import { loadScenarios, partitionLiveScenarios } from '../tests/conversation-eval/scenario-loader.js';
 import { validateTurnExpectations } from '../tests/conversation-eval/turn-expectations.js';
@@ -38,8 +39,31 @@ function option(name: string): string | undefined {
 }
 
 function requireLiveLlmConfig(): void {
-  if (!env.DEEPSEEK_API_KEY || env.DEEPSEEK_API_KEY === 'test') throw new Error('A real DEEPSEEK_API_KEY is required');
   if (!env.AI_ENABLED) throw new Error('AI_ENABLED=true is required');
+  const models = new Set([env.LLM_PRIMARY_MODEL, env.LLM_ANALYZER_MODEL, env.LLM_FOLLOWUP_MODEL]);
+  for (const alias of models) {
+    const spec = getLlmModelSpec(alias);
+    if (spec.provider === 'deepseek' && (!env.DEEPSEEK_API_KEY || env.DEEPSEEK_API_KEY === 'test')) throw new Error('A real DEEPSEEK_API_KEY is required');
+    // An unconfigured model would silently be served by DeepSeek and score the wrong model.
+    if (!isLlmModelConfigured(alias)) throw new Error(`${llmCredentialName(spec.provider) ?? 'A credential'} is required for ${alias}`);
+  }
+  // A score must belong to one model: a fallback answering a failed turn would credit
+  // another model's reply to the candidate. The A/B experiment is production-only.
+  if (env.LLM_AUTO_FAILOVER_ENABLED && env.LLM_FALLBACK_MODEL !== 'none' && env.LLM_FALLBACK_MODEL !== env.LLM_PRIMARY_MODEL) {
+    throw new Error('Set LLM_AUTO_FAILOVER_ENABLED=false (or LLM_FALLBACK_MODEL equal to LLM_PRIMARY_MODEL) for a live eval');
+  }
+  if (env.LLM_EXPERIMENT_ENABLED) throw new Error('Set LLM_EXPERIMENT_ENABLED=false for a live eval');
+}
+
+function evalLlmInfo(): NonNullable<EvalReport['llm']> {
+  const reply = getLlmModelSpec(env.LLM_PRIMARY_MODEL);
+  return {
+    reply: env.LLM_PRIMARY_MODEL,
+    replyModel: `${reply.provider}:${reply.model}`,
+    analyzer: env.LLM_ANALYZER_MODEL,
+    followup: env.LLM_FOLLOWUP_MODEL,
+    failover: env.LLM_AUTO_FAILOVER_ENABLED && env.LLM_FALLBACK_MODEL !== 'none',
+  };
 }
 
 /**
@@ -80,7 +104,7 @@ async function main(): Promise<void> {
 
   const language = evalLanguage();
   const pack = LANGUAGE_PACKS[language];
-  console.log(`[LLM_BOT_EVAL] language=${language} scenarios=${pack.scenariosDir}`);
+  console.log(`[LLM_BOT_EVAL] language=${language} scenarios=${pack.scenariosDir} reply_model=${evalLlmInfo().replyModel}`);
   const allScenarios = loadScenarios(pack.scenariosDir);
   if (allScenarios.length === 0) {
     throw new Error(`No scenarios registered for ${language}`);
@@ -171,6 +195,7 @@ async function main(): Promise<void> {
         const turns = ctx.turns.map(turn => ({
           user: turn.user,
           reply: turn.reply,
+          servedModel: turn.processOutput.llmGeneration?.servedModel ?? null,
           leadScore: turn.processOutput.leadScore,
           shouldAlertOwner: turn.processOutput.shouldAlertOwner,
           shouldSendImage: turn.processOutput.shouldSendImage,
@@ -218,8 +243,9 @@ async function main(): Promise<void> {
     }
   }
 
-  const report = buildReport('live', results, totalCostUsd);
+  const report: EvalReport = { ...buildReport('live', results, totalCostUsd), llm: evalLlmInfo() };
   printReport(report);
+  console.log(`[LLM_BOT_EVAL] models: reply=${report.llm?.replyModel ?? '?'} analyzer=${env.LLM_ANALYZER_MODEL} followup=${env.LLM_FOLLOWUP_MODEL}`);
   const path = writeReport(report, pack.reportFile);
   console.log(`Report written to: ${path}`);
   if (costCapMessage) throw new Error(`${costCapMessage} Partial report: ${results.length}/${scenarios.length} scenarios.`);

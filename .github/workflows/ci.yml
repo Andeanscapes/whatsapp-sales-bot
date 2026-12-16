@@ -28,6 +28,12 @@ jobs:
       DEEPSEEK_API_KEY: test
       OWNER_PERSONAL_WHATSAPP_NUMBER: "573001112233"
       AI_ENABLED: "false"
+      # CI always runs on DeepSeek, whatever the production model is.
+      LLM_PRIMARY_MODEL: deepseek
+      LLM_ANALYZER_MODEL: deepseek
+      LLM_FOLLOWUP_MODEL: deepseek
+      LLM_FALLBACK_MODEL: deepseek
+      OPENAI_API_KEY: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,6 +75,12 @@ jobs:
       DEEPSEEK_API_KEY: test
       OWNER_PERSONAL_WHATSAPP_NUMBER: "573001112233"
       AI_ENABLED: "false"
+      # CI always runs on DeepSeek, whatever the production model is.
+      LLM_PRIMARY_MODEL: deepseek
+      LLM_ANALYZER_MODEL: deepseek
+      LLM_FOLLOWUP_MODEL: deepseek
+      LLM_FALLBACK_MODEL: deepseek
+      OPENAI_API_KEY: ""
       MIN_CONVERSATION_SCORE: "90"
       MAX_SCORE_DROP: "5"
     steps:
@@ -115,6 +127,12 @@ jobs:
       DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       OWNER_PERSONAL_WHATSAPP_NUMBER: "573001112233"
       AI_ENABLED: "true"
+      # CI always runs on DeepSeek, whatever the production model is.
+      LLM_PRIMARY_MODEL: deepseek
+      LLM_ANALYZER_MODEL: deepseek
+      LLM_FOLLOWUP_MODEL: deepseek
+      LLM_FALLBACK_MODEL: deepseek
+      OPENAI_API_KEY: ""
       MIN_CONVERSATION_SCORE: "90"
       MAX_SCORE_DROP: "8"
       # `pr` pack (37 scenarios, ~130 live turns). Full pack measured ~$1.80-2.30 (2026-11-16); re-measure after the first pack run.

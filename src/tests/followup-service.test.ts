@@ -389,6 +389,7 @@ describe('followup scheduler — consent ask envelope', () => {
     const history = repos.message.getRecentMessages(PHONE, 10);
     expect(history.some(m => m.role === 'assistant' && m.content === ASK)).toBe(true);
     expect(repos.followupSubscription.getByPhone(PHONE)?.ask_outbound_message_id).toBe('wamid.IMAGE');
+    expect(repos.llm.getCustomerModelUsage(PHONE)).toContainEqual(expect.objectContaining({ purpose: 'follow_up', deliveredReplies: 1 }));
   });
 
   it('falls back to plain text when no themed photo resolves', async () => {

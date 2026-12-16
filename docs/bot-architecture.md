@@ -9,7 +9,7 @@ This project is a Node 24 + TypeScript WhatsApp sales bot for Andean Scapes. It 
 | Startup | `src/server.ts`, `src/app.ts` | Load data, migrate DB, build Fastify, start Telegram polling |
 | WhatsApp ingress | `src/routes/whatsapp-webhook.route.ts` | Verify Meta webhook, extract messages, dedupe, route to bridge/handoff/bot |
 | Customer chat brain | `src/services/response-engine.ts` | Main flow: guards, scoring, LLM, quote/handoff/media flags |
-| LLM reply | `src/services/deepseek-client.ts`, `src/services/llm/*` | Build prompt from skills, call DeepSeek, return plain-text reply |
+| LLM reply | `src/services/deepseek-client.ts`, `src/services/llm/*` | Build prompt from skills, route to DeepSeek / OpenAI (Luna, Terra) / any configured Chat Completions model via `llm-router.ts`, return plain-text reply. See `docs/llm-providers.md` |
 | Lead analysis | `src/services/lead-analyzer.ts` | Second DeepSeek call for intent/readiness/score delta |
 | Skills/data | `src/services/skill-loader.ts`, `src/services/dynamic-data-service.ts`, `src/services/product-registry.ts` | Validate brand/config JSON, fetch/validate/transform the dynamic product catalog, expose typed product facts |
 | Telegram/admin | `src/services/telegram-bot.ts`, `src/commands/*`, `src/services/bridge-service.ts` | Owner commands, alerts, human bridge to WhatsApp |
@@ -342,7 +342,14 @@ PRECIO`, with a fresh QUOTE LOCK); if the retry still misses, the turn sends the
 price state. `/payment` never re-sends a pending link whose plan, group, transport or
 amount no longer match the current quote: it marks it failed and creates a new one.
 
-`DeepSeekLlmClient` sends:
+`RoutedLlmClient` resolves a route
+(`llm-routing.ts`: provider budget > `/llmuse` override > sticky experiment arm > env
+default) and calls `runRoutedCompletion` (`llm-router.ts`), which owns failover, the
+circuit breaker and per-attempt metadata. Each attempt is one `ai_usage` row
+(`recordLlmAttempt`), and the delivered reply points at its generation through
+`messages.llm_usage_id`. Full runbook: `docs/llm-providers.md`.
+
+It sends:
 
 - System prompt.
 - Recent conversation history.
@@ -404,7 +411,7 @@ handed-off / bridged / referred leads.
 `price_given_at` is in that gate because the two collected columns are written only from
 regex extraction of the **customer's** words (`qualification-engine.ts`) or from an LLM
 structured turn, and the plain-text reply path hardcodes `collected_fields` to all-null
-(`deepseek-llm-client.ts:39`). A lead entering on a transport-diagnosis entry segment
+(`routed-llm-client.ts`). A lead entering on a transport-diagnosis entry segment
 (e.g. C03) answers about the vehicle, asks "¿qué vale el plan?", and receives a real
 quote while `collected_plan` and `collected_people` both stay NULL. Without
 `price_given_at` the narrow gate silently dropped exactly the leads most worth
@@ -1063,6 +1070,14 @@ Used by `telegram-bot.ts` and `alert-service.ts`:
 - Long polling via `getUpdates`.
 - Send messages/photos/voice.
 - Download Telegram files for bridge media.
+
+Team alerts survive a Telegram outage: `sendAlert` retries once in-turn on a transient
+failure, then queues the alert in `owner_alert_outbox`. `startAlertRetryLoop`
+(`reliability-monitor.ts`, every 30s and at boot) retries each queued alert every minute
+for 24h with an "⏰ Alerta retrasada" prefix, and pages any `human_pending` lead that has
+no alert sent or queued. `/status` shows alerts still retrying or abandoned.
+Leads that entered `human_pending` before 2026-12-16 have no `human_pending_at` and are
+not covered by the safety net; check them with `/bookcandidates` or `/lead`.
 
 ### DeepSeek API
 

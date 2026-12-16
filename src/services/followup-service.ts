@@ -18,7 +18,9 @@ import { buildSystemPrompt } from './deepseek-client.js';
 import { isStoredDatePast, llmClient } from './response-engine.js';
 import { addMonthsClamped, consentCycleKey, CONSENT_ASK_TURN_EVENT, parseStoredTimestamp, recurringCycleKey, validateConsentAsk } from './followup-consent.js';
 import { checkBudget } from './budget-guard.js';
-import { estimateDeepSeekCost } from './deepseek-cost.js';
+import { customerRefFor } from './llm/llm-router.js';
+import { resolveLlmRoute } from './llm/llm-routing.js';
+import { recordLlmAttempt } from './llm/llm-usage.js';
 import { bogotaLocalToUtcIso, getBogotaCalendarDate } from './colombia-calendar.js';
 import { notifyOwnerOnce } from './owner-notice.js';
 
@@ -548,6 +550,8 @@ async function processConsentAsk(repos: Repositories, candidate: ConsentAskCandi
 
   let draft: string | null = null;
   let usageRecorded = false;
+  const consentTurnId = `consent_ask:${eventId}`;
+  let consentUsageId: number | null = null;
   try {
     // Softer framing applies to the FIRST ask after a stop request only.
     // `last_opt_out_at` is never cleared (it is the compliance record), so testing
@@ -578,33 +582,18 @@ async function processConsentAsk(repos: Repositories, candidate: ConsentAskCandi
       history: repos.message.getRecentMessages(phone, 10)
         .map(entry => ({ role: entry.role, content: entry.content })),
       lang: language,
+      route: resolveLlmRoute(repos, { customerPhone: phone, purpose: 'follow_up' }),
+      logContext: { turnId: consentTurnId, customerRef: customerRefFor(phone) },
+      canAttempt: () => checkBudget(repos, phone).aiAllowed,
       onAttempt: attempt => {
         usageRecorded = true;
-        repos.aiUsage.recordUsage({
-          phone,
-          model: env.DEEPSEEK_MODEL,
-          promptTokens: attempt.tokens.prompt,
-          completionTokens: attempt.tokens.completion,
-          cachedTokens: 0,
-          estimatedCost: estimateDeepSeekCost(attempt.tokens),
-          purpose: 'follow_up',
-          success: attempt.success,
-          errorType: attempt.success ? null : 'completion_failed',
-        });
+        const id = recordLlmAttempt(repos, { phone, purpose: 'follow_up', attempt, turnId: consentTurnId });
+        if (attempt.success) consentUsageId = id;
       },
     });
     draft = result?.turn.reply ?? null;
     if (result && !usageRecorded) {
-      repos.aiUsage.recordUsage({
-        phone,
-        model: env.DEEPSEEK_MODEL,
-        promptTokens: result.tokens.prompt,
-        completionTokens: result.tokens.completion,
-        cachedTokens: 0,
-        estimatedCost: estimateDeepSeekCost(result.tokens),
-        purpose: 'follow_up',
-        success: true,
-      });
+      consentUsageId = recordLlmAttempt(repos, { phone, purpose: 'follow_up', attempt: { tokens: result.tokens, success: true, llm: result.llm }, turnId: consentTurnId });
     }
   } catch (err) {
     logger.warn({ phone, err }, '[FOLLOWUP] consent ask LLM call failed');
@@ -701,6 +690,8 @@ async function processConsentAsk(repos: Repositories, candidate: ConsentAskCandi
         direction: 'outbound',
         message_type: 'text',
         body: validation.text,
+        llm_usage_id: consentUsageId,
+        reply_source: 'llm',
         created_at: new Date().toISOString(),
         whatsapp_message_id: whatsappMessageId,
       });
