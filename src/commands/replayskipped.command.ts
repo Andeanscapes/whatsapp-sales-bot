@@ -1,3 +1,4 @@
+import { parseStoredTimestamp } from '../services/followup-consent.js';
 import { logSystemError } from '../services/error-logger.js';
 import type { CommandContext } from './index.js';
 
@@ -18,7 +19,7 @@ export async function replayskippedHandler(ctx: CommandContext): Promise<string>
 
   const cutoff = Date.now() - REPLAY_WINDOW_MS;
   const inWindow = pending.filter(item => new Date(item.created_at).getTime() >= cutoff);
-  const stale = pending.length - inWindow.length;
+  let stale = pending.length - inWindow.length;
 
   // Dynamic import: the webhook route imports the Telegram bot, which imports
   // the command registry, so a static import here would be a load-time cycle.
@@ -40,9 +41,15 @@ export async function replayskippedHandler(ctx: CommandContext): Promise<string>
       stillFailing += 1;
       continue;
     }
+    const messages = extraction.messages.map(msg => ({ ...msg, timestamp: msg.timestamp || new Date(parseStoredTimestamp(item.created_at)).toISOString() }))
+      .filter(msg => Date.parse(msg.timestamp) >= cutoff);
+    if (!messages.length) {
+      stale += 1;
+      continue;
+    }
     recoverable += 1;
     if (!confirm) continue;
-    enqueued += enqueueInboundMessages(ctx.repos, extraction.messages);
+    enqueued += enqueueInboundMessages(ctx.repos, messages);
     ctx.repos.webhookQuarantine.markReplayed(item.id);
   }
 

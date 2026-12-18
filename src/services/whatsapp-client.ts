@@ -321,6 +321,10 @@ export async function sendImageUrl(to: string, imageUrl: string, caption: string
       type: 'image',
       image: { link: imageUrl, caption },
     }),
+  }).catch(() => {
+    // Meta may have accepted the POST before the connection failed.
+    void reportWhatsAppApiFailure({ operation: 'envio de imagen' });
+    throw new WhatsAppSendError('WhatsApp image transport failed', true);
   });
   if (!response.ok) {
     logger.warn({ status: response.status }, '[WHATSAPP] image send failed');

@@ -639,6 +639,23 @@ export function isReservationIntentOrConfirmation(
   return matchesSoftReservationQuestion(questionNorm);
 }
 
+/** Preserve the model's words, including when it gives the price its own paragraph. */
+export function splitQuoteCaptions(reply: string): { first: string; second: string } | null {
+  const question = lastQuestionSentence(reply);
+  if (!question || !reply.trimEnd().endsWith('?')) return null;
+  for (const boundary of reply.matchAll(/(?<=[.!])\s+|\n+/g)) {
+    const first = reply.slice(0, boundary.index);
+    if (first.includes('?')) return null;
+    if (!replyMentionsPrice(first)) continue;
+    const second = reply.slice(boundary.index + boundary[0].length);
+    if (replyMentionsPrice(second)) continue;
+    const beforeQuestion = second.slice(0, second.lastIndexOf(question));
+    if (!/\p{L}/u.test(beforeQuestion) || second.indexOf('?') !== second.lastIndexOf('?')) return null;
+    return { first, second };
+  }
+  return null;
+}
+
 export function replyMentionsPrice(reply: string): boolean {
   if (!reply) return false;
   const tests = [

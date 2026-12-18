@@ -403,7 +403,7 @@ Bridge/handoff nuance:
 ## Follow-up / re-engagement
 
 Conversational replies stay natural-inbound only. Automated outbound is limited to
-three independently-gated paths, all in `src/services/followup-service.ts`. Each
+four independently-gated paths, all in `src/services/followup-service.ts`. Each
 requires a qualified lead — `collected_plan`, `collected_people`, **or** `price_given_at`
 (`QUALIFIED_FOR_FOLLOWUP_SQL` in `sqlite-repos.ts`) — and skips opted-out / booked /
 handed-off / bridged / referred leads.
@@ -421,6 +421,7 @@ re-engaging.
 |---|---|---|---|---|
 | One-shot post-24h template | `ALLOW_FOLLOWUP_TEMPLATE` | `FOLLOWUP_HOURS_AFTER_INBOUND` (>= 24; prod uses 168) | approved template, no LLM | operator `/followupgrant` **OR** customer said "sí" |
 | Consent ask | `FOLLOWUP_CONSENT_ASK_ENABLED` | `FOLLOWUP_CONSENT_HOURS_AFTER_INBOUND` (max 23) | free-form, LLM-written | none needed (inside window) |
+| Post-quote persuasion | `FOLLOWUP_PERSUASION_ENABLED` | one hour from accepted quote, within Meta inbound window and Bogotá send hours, at least 6h before a pending consent ask is due | up to two independently captioned photos | none needed (inside window, before the consent ask); never while an ask is pending, after a decline or a revocation |
 | Recurring template | `FOLLOWUP_RECURRING_ENABLED` | gaps multiply by 3 from `FOLLOWUP_RECURRING_INTERVAL_MONTHS`, plus the independent `FOLLOWUP_RECURRING_MIN_SILENCE_HOURS` dormancy floor, capped by `FOLLOWUP_MAX_RECURRING_SENDS` | approved template, no LLM | customer said "sí" |
 
 **A one-shot anchors the next recurring send:** `listRecurringCandidates` uses the later of the newest one-shot (`pending`/`sent`/`uncertain`, after `activated_at`) and the newest recurring send as `last_send_at`, so a recurring template is due one interval after the one-shot rather than in the same tick. `processRecurring` releases its claim if a one-shot newer than that anchor appears after the scan.
@@ -432,7 +433,7 @@ floor (below it free-form is still allowed and cheaper), not the schedule —
 production waits a week, which keeps this reactivation attempt from landing the day
 after the 23h consent ask.
 
-The consent ask is the only outbound whose text the model writes
+The model writes both persuasion captions and the consent ask
 (`assembleSystemPrompt({ proactiveMode: 'consent_ask' })` +
 `whatsapp-sales.skill.md` §PERMISO-SEGUIMIENTO); the engine only validates the draft
 and strips `[[FOLLOWUP_CONSENT]]`. The yes/no reply is classified in
@@ -457,11 +458,11 @@ consent-answer turn freezes `lead_score` and skips `setLeadIntent`
 (`response-engine.ts`), so buying signals in that message are scored on the next turn.
 
 Wiring:
-- `src/services/followup-service.ts`: scheduler + eligibility + dispatch for all three paths.
+- `src/services/followup-service.ts`: scheduler + eligibility + dispatch for all four paths.
 - `src/services/followup-consent.ts`: I/O-free classification, validation and cycle-key/interval maths.
 - `src/db/repositories/sqlite-repos.ts`: `SqliteFollowupConsentRepo`, `SqliteFollowupEventRepo`, `SqliteFollowupSubscriptionRepo`, `SqliteFollowupSubscriptionEventRepo`.
 - Tables: `followup_consent`, `followup_events`, `followup_subscriptions`, `followup_subscription_events`.
-- Telegram: `/followupgrant <phone>`, `/followuprevoke <phone>`, `/followupstatus <phone>`,
+- Telegram: `/followupgrant <phone> confirm` (only with documented customer permission), `/followuprevoke <phone>`, `/followupstatus <phone>`,
   `/followupdigest [hoy|ayer]`.
 
 ### Operator digest (`followup-digest.ts`)

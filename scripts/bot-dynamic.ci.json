@@ -135,10 +135,10 @@
       "sites": {
         "chivor": {
           "clarifications": [
-            "DURACION: la experiencia varía por plan. BASIC (pasadia): mina ~2h + caminata ~1h, el mismo dia. CORE: jornada minera ~2.5h (1 mina) + caminata ~2h. PRIME: jornada minera ~5h (2 minas) + cabalgata ~2h. Incluye traslados locales, preparacion, ingreso y salida. El tiempo dentro de la mina es solo una parte, varia segun las condiciones del dia; nunca digas que es tiempo continuo bajo tierra.",
+            "DURACION: el total de cada plan va de la recogida en Chivor al regreso al pueblo, incluido el descanso. No sumes actividades ni prometas ese tiempo bajo tierra o con guia privado.",
             "ASISTENCIA MEDICA: se incluye una poliza de asistencia medica, normalmente gestionada con Magenta Seguros de Medellin. En eventos normales contamos con personal operativo y apoyo ante cualquier eventualidad, pero no con personal sanitario presencial. En grupos grandes y eventos especiales podemos contar con personal de enfermeria solo cuando se haya coordinado y confirmado. Un seguro de viaje integral distinto a esta asistencia no esta incluido.",
-            "TIPO DE MINA: todas las minas aliadas son minas reales de esmeralda de la zona esmeraldifera. Algunas operan artesanalmente y otras tienen mayor movimiento o escala. Ninguna es mina de carbon y no existe relacion con la mineria de carbon. La mina especifica depende de disponibilidad y condiciones del dia. PRIME incluye acceso a 2 minas.",
-            "VALOR DEL VIAJE (explicalo corto y honesto, una sola vez, cuando el cliente compare planes, pregunte por el plan sin noche o por como llegar; es informacion para elegir bien, no alarma ni presion): el plan empieza y termina en el pueblo de Chivor, Boyaca, a unas 5-6 horas de Bogota por carretera, con el ultimo tramo destapado. Llegar al pueblo es por cuenta del cliente: en carro propio, moto o bus. El transporte privado desde la ciudad de origen es un servicio aparte que solo se cotiza si lo piden. Desde el pueblo va cubierto en todos los planes: 4x4 hasta la mina, guia, casco y botas, poliza de asistencia medica y comidas. El plan sin noche es un dia largo: salir de madrugada, unas 9 horas de experiencia y 5-6 horas de regreso el mismo dia. Los planes con noche incluyen la hacienda con cena y desayuno, sin apuro para el regreso.",
+            "TIPO DE MINA: minas reales de esmeralda, no de carbon. Solo PRIME permite comparar mineria ancestral y una explotacion mas desarrollada. No inventes tecnicas, herramientas ni maquinaria.",
+            "VALOR DEL VIAJE (explicalo corto y honesto, una sola vez, cuando el cliente compare planes, pregunte por el plan sin noche o por como llegar; es informacion para elegir bien, no alarma ni presion): el plan empieza y termina en el pueblo de Chivor, Boyaca, a unas 5-6 horas de Bogota por carretera, con el ultimo tramo destapado. Llegar al pueblo es por cuenta del cliente: en carro propio, moto o bus. El transporte privado desde la ciudad de origen es un servicio aparte que solo se cotiza si lo piden. Desde el pueblo va cubierto en todos los planes: 4x4 por caminos de montana (~2h acumuladas), guia, casco y botas, poliza de asistencia medica y comidas. El plan sin noche es un dia largo: salir de madrugada, unas 8 horas de experiencia y 5-6 horas de regreso el mismo dia. Los planes con noche incluyen la hacienda con cena y desayuno, sin apuro para el regreso.",
             "REGIONES: en Colombia hay dos regiones esmeralderas y operamos en las dos. Chivor esta en el oriente de Boyaca (Valle de Tenza). Si el cliente no sabe donde queda, dilo en una frase: oriente de Boyaca, a unas 5-6 horas de Bogota.",
             "TRANSPORTE PRIVADO (por que cuesta lo que cuesta): no es un traslado urbano. Es un vehiculo 4x4 con conductor dedicado, ida y regreso Bogota-Chivor-Bogota, con 5-6 horas por trayecto y tramo destapado; son jornadas completas de conductor y vehiculo. El valor es por vehiculo y cubre hasta 4 personas, asi que compartido entre varios baja mucho por persona. Para 1 o 2 personas lo normal es bus publico (la opcion mas economica) o carro propio o moto hasta Chivor pueblo; desde ahi nuestro 4x4 local los sube a la mina. Si el cliente objeta el transporte, separa siempre el valor del plan del transporte: el transporte es opcional y no cambia el plan elegido.",
             "Las esmeraldas no se garantizan: el valor de la experiencia es la cultura esmeraldera, la naturaleza y la gastronomia, no el hallazgo. Si aparece una piedra, se acuerda en el momento con los mineros y el guia."
@@ -233,9 +233,9 @@
                 "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/07.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/07.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "hotel"
+                "type": "mine"
               },
               {
                 "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/08.jpg",
@@ -268,34 +268,34 @@
                 "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/14.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/14.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "hotel"
+                "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/15.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/15.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "hotel"
+                "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/16.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/16.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "hotel"
+                "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/beekeeping/17.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/17.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "beekeeping"
+                "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/beekeeping/18.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/18.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "beekeeping"
+                "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/beekeeping/19.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/19.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "beekeeping"
+                "type": "mine"
               },
               {
                 "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/20.jpg",
@@ -303,244 +303,175 @@
                 "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/21.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/22.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/23.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/24.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/31.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/32.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/33.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/34.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/35.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/36.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/37.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/mine/38.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/39.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/01.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/40.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/02.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/41.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/03.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/42.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/04.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/43.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/05.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/44.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/06.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/45.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/07.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/46.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/08.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/47.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/09.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/48.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/10.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/49.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/11.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/50.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/hotel/12.jpg",
+                "caption": "Experiencia minera esmeraldera en Chivor",
+                "type": "hotel"
+              },
+              {
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/01.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "car"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/51.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/02.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "car"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/52.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/03.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "car"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/53.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/04.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "car"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/54.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/05.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "car"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/car/55.jpg",
-                "caption": "Experiencia minera esmeraldera en Chivor",
-                "type": "car"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/56.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/01.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "bike"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/57.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/02.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "bike"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/58.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/03.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "bike"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/59.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/04.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "bike"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/60.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/bike/05.jpg",
                 "caption": "Experiencia minera esmeraldera en Chivor",
                 "type": "bike"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/61.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/beekeeping/01.jpg",
+                "caption": "Experiencia minera esmeraldera en Chivor",
+                "type": "beekeeping"
+              },
+              {
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/beekeeping/02.jpg",
+                "caption": "Experiencia minera esmeraldera en Chivor",
+                "type": "beekeeping"
+              },
+              {
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/01.jpg",
                 "caption": "Niños en la experiencia minera en Chivor",
                 "type": "kids"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/62.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/02.jpg",
                 "caption": "Niños en la experiencia minera en Chivor",
                 "type": "kids"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/63.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/03.jpg",
                 "caption": "Niños en la experiencia minera en Chivor",
                 "type": "kids"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/64.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/04.jpg",
                 "caption": "Niños en la experiencia minera en Chivor",
                 "type": "kids"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/65.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/05.jpg",
                 "caption": "Niños en la experiencia minera en Chivor",
                 "type": "kids"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/66.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/06.jpg",
                 "caption": "Niños en la experiencia minera en Chivor",
                 "type": "kids"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/67.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/07.jpg",
                 "caption": "Niños en la experiencia minera en Chivor",
                 "type": "kids"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/68.jpg",
-                "caption": "Niños en la experiencia minera en Chivor",
-                "type": "kids"
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/horse/01.jpg",
+                "caption": "Cabalgata guiada, plan PRIME en Chivor",
+                "type": "horse",
+                "planIds": [
+                  "prime_2d1n_chivor"
+                ]
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/69.jpg",
-                "caption": "Niños en la experiencia minera en Chivor",
-                "type": "kids"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/70.jpg",
-                "caption": "Niños en la experiencia minera en Chivor",
-                "type": "kids"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/71.jpg",
-                "caption": "Niños en la experiencia minera en Chivor",
-                "type": "kids"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/72.jpg",
-                "caption": "Niños en la experiencia minera en Chivor",
-                "type": "kids"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/73.jpg",
-                "caption": "Niños en la experiencia minera en Chivor",
-                "type": "kids"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/kids/74.jpg",
-                "caption": "Niños en la experiencia minera en Chivor",
-                "type": "kids"
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/chivor/gallery/horse/02.jpg",
+                "caption": "Cabalgata guiada, plan PRIME en Chivor",
+                "type": "horse",
+                "planIds": [
+                  "prime_2d1n_chivor"
+                ]
               }
             ],
             "types": [
@@ -549,7 +480,8 @@
               "car",
               "bike",
               "beekeeping",
-              "kids"
+              "kids",
+              "horse"
             ],
             "typeKeywords": {
               "mine": [
@@ -615,6 +547,13 @@
                 "kids",
                 "child",
                 "children"
+              ],
+              "horse": [
+                "caballo",
+                "caballos",
+                "horse",
+                "horses",
+                "horseback"
               ]
             }
           },
@@ -739,8 +678,8 @@
               "depositPercentage": 30,
               "name": "BASIC — Pasadia 1 Dia",
               "duration": "1D/0N",
-              "shortDescription": "Pasadia minero en Chivor: 1 mina guiada + caminata al mirador del Pulpito, con desayuno y almuerzo tipo fiambre. En total ~9h de experiencia; el tiempo subterraneo es solo una parte y varia. Llegas sabado 9:00 am y regresas el mismo dia en la tarde. Sin alojamiento. Pet-friendly: los perros pueden entrar a la mina con el grupo.",
-              "benefits": "La forma de conocer la mina sin noche de alojamiento.",
+              "shortDescription": "Pasadia sin alojamiento: mina y mirador del Pulpito. En total ~8h de experiencia. Sabado de 9:00 am a la tarde. Los perros pueden entrar a la mina con el grupo.",
+              "benefits": "Un dia completo de aventura minera con la logistica rural resuelta desde el pueblo: 4x4 por caminos de montana, guias, equipo y comidas.",
               "keywords": [
                 "basic",
                 "basica",
@@ -754,7 +693,7 @@
                 "Caminata guiada mirador del pulpito (~1h)",
                 "2 comidas por persona: 1 desayuno y 1 almuerzo tipo fiambre (~2h)",
                 "Visita zonas de interes en Chivor y la Playa (~1h)",
-                "Transporte 4x4 interno Chivor - Minas - Chivor (~2h)",
+                "Transporte 4x4 interno Chivor - Minas - Chivor (~2h acumuladas por caminos destapados de montana)",
                 "Guias especializados de la region",
                 "Acompanamiento para compra de esmeraldas"
               ],
@@ -803,8 +742,8 @@
               ],
               "name": "CORE — 2 Dias / 1 Noche",
               "duration": "2D/1N",
-              "shortDescription": "La experiencia esencial con noche: 1 mina guiada + caminata al mirador del Pulpito, 2 dias / 1 noche con alojamiento en Hacienda El Recuerdo. En total ~11.5h de experiencia. Inicio sabado 9:00 am, regreso domingo despues del mediodia. Pet-friendly: los perros pueden entrar a la mina con el grupo.",
-              "benefits": "Aventura minera real en lo esencial. Se puede hacer la mina el dia de llegada (llegando temprano) o a la manana siguiente.",
+              "shortDescription": "Una mina, mirador del Pulpito y noche en Hacienda El Recuerdo. En total ~30h de experiencia. Inicio sabado 9:00 am, regreso domingo despues del mediodia. Los perros pueden entrar a la mina con el grupo.",
+              "benefits": "Fin de semana de aventura y descanso: mina, caminata y noche en la hacienda con ducha caliente, sin organizar transporte rural, guias, comidas ni alojamiento. Se puede hacer la mina el dia de llegada (llegando temprano) o a la manana siguiente.",
               "keywords": [
                 "core",
                 "mina",
@@ -825,8 +764,11 @@
                 "Caminata guiada mirador del pulpito (~2h)",
                 "4 comidas por persona: 2 desayunos, 1 cena y 1 almuerzo tipo fiambre (~4h)",
                 "1 noche en habitacion con cama doble y bano privado en Hacienda El Recuerdo",
-                "Transporte 4x4 interno Chivor - Hacienda (~2h)",
+                "Transporte 4x4 interno pueblo - mina - hacienda - pueblo (~2h acumuladas por caminos de montana)",
                 "Guias especializados de la region"
+              ],
+              "notIncludedUnlessConfirmed": [
+                "Acompanamiento para compra de esmeraldas: solo en BASIC"
               ],
               "imageId": "core_2d1n_preview",
               "galleryTheme": "mine",
@@ -847,9 +789,6 @@
                   "url": "https://www.instagram.com/p/DTNu3O4Efj4/",
                   "description": "Como se vive la experiencia en Chivor, con noche en la Hacienda El Recuerdo."
                 }
-              ],
-              "notIncludedUnlessConfirmed": [
-                "Acompanamiento para compra de esmeraldas: solo en BASIC"
               ]
             },
             "prime_2d1n_chivor": {
@@ -879,8 +818,8 @@
               ],
               "name": "PRIME — 2 Dias / 1 Noche",
               "duration": "2D/1N",
-              "shortDescription": "La experiencia mas completa: 2 minas guiadas + cabalgata a la segunda mina, 2 dias / 1 noche con alojamiento en Hacienda El Recuerdo. En total ~14h de experiencia; la jornada mas larga. Inicio sabado 8:00 am, regreso domingo despues del mediodia. Pet-friendly: los perros pueden entrar a la mina con el grupo. Apicultura disponible como addon.",
-              "benefits": "Para quien quiere vivirlo todo: dos minas y cabalgata.",
+              "shortDescription": "Dos minas de distinta geologia, cabalgata y noche en Hacienda El Recuerdo. En total ~35h de experiencia. Inicio sabado 8:00 am, regreso domingo despues del mediodia. Los perros pueden entrar a la mina con el grupo.",
+              "benefits": "Para quien quiere vivirlo todo: comparar dos formas de mineria y llegar a caballo a la segunda mina, con guias, caballos, 4x4, comidas y alojamiento resueltos.",
               "keywords": [
                 "prime",
                 "dos minas",
@@ -904,12 +843,15 @@
               ],
               "included": [
                 "Charla taller de esmeraldas (~1h)",
-                "2 minas guiadas con equipo de seguridad (~5h)",
-                "Cabalgata guiada a la segunda mina (~2h)",
+                "2 minas guiadas de naturaleza geologica distinta, con equipo de seguridad (~5h combinadas)",
+                "Cabalgata guiada de ~2h entre las dos minas, por caminos con vista a las montanas",
                 "4 comidas por persona: 2 desayunos, 1 cena y 1 almuerzo tipo fiambre (~4h)",
                 "1 noche en habitacion con cama doble y bano privado en Hacienda El Recuerdo",
-                "Transporte 4x4 interno Chivor - Hacienda (~2h)",
+                "Transporte 4x4 interno pueblo - minas - hacienda - pueblo (~2h acumuladas por caminos de montana)",
                 "Guias especializados de la region"
+              ],
+              "notIncludedUnlessConfirmed": [
+                "Acompanamiento para compra de esmeraldas: solo en BASIC"
               ],
               "imageId": "prime_2d1n_preview",
               "galleryTheme": "mine",
@@ -940,9 +882,6 @@
                   "url": "https://www.instagram.com/p/DTNu3O4Efj4/",
                   "description": "Como se vive la experiencia en Chivor, con noche en la Hacienda El Recuerdo. En PRIME, ademas, son dos minas guiadas y cabalgata hasta la segunda mina."
                 }
-              ],
-              "notIncludedUnlessConfirmed": [
-                "Acompanamiento para compra de esmeraldas: solo en BASIC"
               ]
             }
           },
@@ -1112,20 +1051,15 @@
               "El bus publico desde Bogota no alcanza el inicio de las 8-9 am del sabado: quien viaja en bus puede tomar la noche de llegada (llegar la tarde anterior). La hora de llegada de la tarde anterior se coordina despues de reservar; el punto de llegada es el mismo del plan."
             ]
           },
-          "shortDescription": "Aventura Minera en Hacienda El Recuerdo, Chivor (Boyaca), en el Valle de Tenza: un paisaje magico rodeado de agua. Experiencia inmersiva de aventura real — no es un plan turistico convencional. Mina con lodo y agua, actividades rurales, comunidad local. Pet-friendly: en Chivor los perros pueden entrar a la mina con el grupo.",
-          "fullDescription": "Para que lo tengas claro: esta NO es una experiencia de descanso con piscina. Los planes CORE y PRIME son aventuras reales de 2 dias y 1 noche con caminatas, esfuerzo fisico, terrenos rurales, lodo y humedad dentro de la mina (CORE) o dos minas (PRIME). El ultimo tramo de via es en carretera terciaria (destapada). Si vienes en carro propio, debe estar preparado para via sin pavimentar. No es un plan para quien busca un tour facil de pocas horas — es para quienes quieren vivir algo genuino al lado de la comunidad esmeraldera. Elige segun lo que quieras vivir: BASIC es el pasadia (1 mina + caminata, mismo dia), CORE la experiencia esencial con noche (1 mina + caminata) y PRIME la mas completa (2 minas + cabalgata, con noche). Somos pet-friendly: en Chivor, en todos los planes, los perros pueden acompanar al grupo dentro de la mina. Edad minima: 5 anios. Ideal para personas que les gusta caminar y las aventuras. La Hacienda El Recuerdo es una finca dedicada a la ganaderia y apicultura, con ambiente rural comodo para descansar. Tiene WiFi para trabajar remotamente si se requiere. La distancia desde Bogota hace necesario el hospedaje. Para mina el dia de llegada, BASIC y CORE inician a las 9:00 am y PRIME a las 8:00 am. La salida debe ajustarse al plan y a las 5-6 horas orientativas de viaje; PRIME tiene referencia de salida 3:00 am, con confirmacion del margen necesario. Para llegada en la tarde y mina al dia siguiente, se recomienda estar fuera de Bogota al mediodia o antes, previa coordinacion del itinerario. La experiencia minera en CORE dura ~2.5h y en PRIME ~5h; en ambos termina en la tarde, por eso se incluye alojamiento con 4 comidas. Menu local estandar, se tienen en cuenta restricciones alimentarias. Para vehiculo propio, la opcion mas segura y cercana es llegar por Chivor. Si el cliente tiene carro que no es 4x4, debe llegar a Chivor pueblo, dejarlo en un lugar seguro y nosotros lo transportamos a las minas en vehiculo 4x4 (~45 min). La ruta por Ubala solo aplica para moto o carro 4x4; desde Ubala hasta la Hacienda son ~35 km por via rural. Si el cliente viaja en bus publico, debe comprarlo directamente por su cuenta en la terminal que corresponda segun su ciudad de origen (Bogota, Tunja u otra). El costo del bus NO se suma al precio final del plan; solo se orienta al cliente y se validan horarios para cumplir el itinerario. Si se necesita transporte privado 4x4 desde Bogota, tiene costo adicional de $1.700.000 COP para hasta 4 personas.",
+          "shortDescription": "Aventura minera en Chivor, oriente de Boyaca (Valle de Tenza): clima mas frio, montanas pronunciadas, cascadas y el embalse La Esmeralda. De esta zona salieron algunas de las esmeraldas mas grandes y famosas de la historia, como la Patricia. Minas frias, con agua y lodo. No es un plan turistico convencional. Pet-friendly: en Chivor los perros pueden entrar a la mina con el grupo.",
+          "fullDescription": "Lo que resuelve Andean Scapes desde el pueblo de Chivor (llegar al pueblo es por cuenta del cliente): ~2h acumuladas de 4x4 por caminos destapados de montana, sin buscar otro vehiculo ni meter el carro propio por esas vias; guias de la region en todas las actividades y personal de acompanamiento siempre presente en la hacienda; casco, botas, poliza de asistencia medica y comida casera. La mina es solo una parte: BASIC ~8h el mismo dia; CORE ~30h y PRIME ~35h desde la recogida en el pueblo hasta el regreso. Despues de la mina, embarrados y cansados, llegan a Hacienda El Recuerdo: ducha caliente, cafe o aromatica con vista a las montanas, buena cama y bano privado. Aventura real con caminatas, esfuerzo fisico, lodo y humedad; no es un descanso con piscina.",
           "included": [
-            "CORE y PRIME: 1 noche de alojamiento en Hacienda El Recuerdo (BASIC es pasadia, sin noche)",
-            "CORE y PRIME: habitacion privada con cama doble y bano privado",
-            "CORE y PRIME: 4 comidas por persona: 2 desayunos, 1 almuerzo tipo fiambre y 1 cena (menu local estandar, se tienen en cuenta restricciones alimentarias). BASIC: 1 desayuno y 1 almuerzo tipo fiambre",
-            "Experiencia minera: BASIC ~2h (1 mina), CORE ~2.5h (1 mina) o PRIME ~5h (2 minas). El tiempo subterraneo varia. Puede alcanzar aproximadamente 300m de profundidad.",
+            "Comida casera regional; se tienen en cuenta restricciones alimentarias. Fiambre: almuerzo para llevar a la jornada, al estilo de los mineros.",
             "Equipo de seguridad completo: casco, botas, guia durante toda la actividad",
             "Poliza de asistencia medica incluida, normalmente gestionada con Magenta Seguros de Medellin; en eventos normales hay personal operativo y apoyo, sin personal sanitario presencial. El apoyo de enfermeria solo aplica cuando se coordina y confirma para grupos grandes o eventos especiales.",
             "Charla minera con artesanos locales al llegar",
             "Taller y charla esmeraldera (~1 hora)",
-            "Transporte local 4x4 desde Chivor pueblo hasta la mina (~45 min, si el cliente no tiene 4x4)",
-            "Acompanamiento local (Chivor → Hacienda)",
-            "PRIME incluye: cabalgata guiada (~2h) por la zona rural, acceso a 2 minas diferentes"
+            "Guias de la region en todas las actividades; en la hacienda siempre hay personal de acompanamiento"
           ],
           "notIncludedUnlessConfirmed": [
             "Transporte desde la ciudad de origen. Privado 4x4 desde Bogota tiene costo adicional. Bus publico lo compra el cliente por su cuenta y no se suma al precio del plan.",
@@ -1152,17 +1086,19 @@
             "name": "Hacienda El Recuerdo",
             "activities": "Ganaderia y apicultura",
             "amenities": [
-              "Cafe y agua",
-              "WiFi para trabajo remoto",
-              "Ambiente rural comodo",
-              "Descanso en finca"
+              "Ducha con agua caliente",
+              "Habitacion privada con buena cama y bano privado",
+              "Cafe, aromatica o agua",
+              "WiFi",
+              "Vista a las montanas",
+              "Personal de acompanamiento siempre presente"
             ],
-            "notes": "Finca ganadera y apicola con alojamiento rural comodo."
+            "notes": "Casa campestre en finca ganadera y apicola. Despues de la mina, embarrados y cansados, llegan a ducharse con agua caliente, tomar algo caliente con vista a las montanas, cenar comida casera y descansar."
           },
           "mineDetails": {
             "type": "Minas reales de esmeralda; no son minas de carbon ni tienen relacion con la mineria de carbon.",
             "multipleMines": true,
-            "notes": "La mina especifica depende de disponibilidad y condiciones del dia. El tiempo subterraneo varia; hay agua, lodo y terreno irregular. Se ingresa con equipo y guia local."
+            "notes": "Minas frias del Valle de Tenza. La mina especifica depende de disponibilidad y condiciones del dia. El tiempo subterraneo varia; hay agua, lodo y terreno irregular. Se ingresa con equipo y guia local. Puede alcanzar aproximadamente 300m de profundidad."
           },
           "safetyInfo": {
             "equipment": "Casco, botas de seguridad y guia acompanante durante toda la actividad minera.",
@@ -1193,8 +1129,8 @@
           "experienceReality": {
             "whatItIs": "Una aventura autentica al lado de mineros y comunidad local en la region esmeraldera de Colombia.",
             "whatItIsNot": "No es un plan de piscina ni un tour masivo. Es rustico, real y genuino.",
-            "physicalDemands": "BASIC: mina de unas 2 horas y caminata de unas 1 hora, en un solo dia. CORE: jornada minera de unas 2.5 horas y caminata de unas 2 horas. PRIME: jornada minera de unas 5 horas y cabalgata de unas 2 horas. El ingreso variable a la mina es solo parte de la jornada. Terreno irregular, humedad, lodo y esfuerzo fisico.",
-            "roadConditions": "Para carro no 4x4, llegar por Chivor pueblo y usar transporte local 4x4. La ruta por Ubala solo aplica para moto o 4x4; son aprox 35 km por via rural hasta la Hacienda.",
+            "physicalDemands": "Jornada minera aproximada: BASIC 2 horas, CORE 2.5 horas, PRIME 5 horas entre ambas minas. El ingreso variable es solo parte de la jornada. Terreno irregular, humedad, lodo y esfuerzo fisico.",
+            "roadConditions": "El 4x4 local recorre ~2h acumuladas de caminos destapados de montana. Para carro no 4x4, llegar por Chivor pueblo y usar ese transporte. La ruta por Ubala solo aplica para moto o 4x4; son aprox 35 km por via rural hasta la Hacienda.",
             "idealFor": "Personas que disfrutan naturaleza, cultura local y aventura real.",
             "notIdealFor": "No recomendado para movilidad severamente reducida ni para quienes buscan descanso y piscina."
           },
@@ -1251,13 +1187,11 @@
         },
         "coscuez": {
           "clarifications": [
-            "El alojamiento es un hotel rural en Borbur, con habitacion privada y bano privado. No es una hacienda ni tiene relacion con Hacienda El Recuerdo. No se publica el nombre del hotel; el equipo confirma el establecimiento.",
-            "BASIC es pasadia de 1 dia sin alojamiento: una mina, charla esmeraldera y plaza Chacaro, almuerzo tipico y traslados locales. CORE y PRIME incluyen la misma experiencia de una mina (~2.5h), charla esmeraldera y visita a la plaza Chacaro (~1h), y caminata al mirador a cielo abierto (~2h). PRIME no incluye una segunda mina ni cabalgata.",
-            "En PRIME, el dia 2 despues del desayuno se realiza el traslado 4x4 a Fura y Tena y una caminata corta en Chanares. Al regresar de la visita se come el fiambre tipico en Chanares antes de volver a Borbur.",
-            "El recorrido local Borbur - Coscuez - Borbur no se realiza en 4x4. El 4x4 local solo corresponde a la excursion PRIME a Fura y Tena, a unos 45 minutos desde Borbur por trayecto segun el operador.",
-            "Las duraciones del folleto son aproximadas. No representan tiempo continuo bajo tierra ni permiten garantizar una suma total de horas; pueden incluir traslados y preparacion. No prometer ascenso a la cima de Fura o Tena.",
+            "Hospedaje rural en Borbur, no hacienda. Siempre hay personal de acompanamiento. El equipo confirma el nombre.",
+            "DURACION: del encuentro en Borbur al regreso, incluido el descanso. Tiempos aproximados, no sumar actividades ni prometer tiempo continuo bajo tierra. Una sola mina por plan. No prometer ascenso a Fura o Tena.",
             "No hay extras de actividades publicados para Coscuez. No ofrecer apicultura, ganaderia, cabalgata ni actividades de Chivor.",
-            "No hay datos publicados sobre nombre de mina, altitud, clima, WiFi, nombre del mirador o detalle de cobertura/aseguradora en Coscuez. El equipo confirma esas cuestiones; no copiar los datos de Chivor."
+            "No hay datos publicados sobre nombre de mina, altitud, nombre del mirador o detalle de cobertura/aseguradora en Coscuez. El equipo confirma esas cuestiones; no copiar los datos de Chivor.",
+            "PLAZA CHACARO: se vive el comercio real de esmeraldas en Colombia con comerciantes de la zona; hay posibilidad de comprar una piedra real, sin garantizar precio ni disponibilidad."
           ],
           "addons": {
             "private_transport": {
@@ -1276,86 +1210,56 @@
             "Si RUNTIME incluye QUOTE LOCK, copia unicamente ese total exacto. Nunca reconstruyas el total desde los precios visibles.",
             "El anticipo es 50% y el saldo 50% en los tres planes de Coscuez. No solicitar pago antes de validar disponibilidad. Confirmacion sujeta a validacion del equipo.",
             "Transporte desde Bogota no esta incluido en la tarifa base. Agrega $1.700.000 COP para hasta 4 personas solo si lo solicitan. Para mas personas, valida el costo con el equipo.",
-            "Llegada recomendada: sabado 9:00 am al parque central de San Pablo de Borbur. Regreso al pueblo el domingo despues del mediodia, con horario exacto sujeto al itinerario y validacion del equipo.",
+            "Regreso a Borbur el sabado en BASIC y el domingo en CORE y PRIME. Hora exacta por confirmar; no deducirla de la duracion aproximada.",
             "Las fechas planeadas son las mismas que Chivor, por instruccion del operador. Cupos y disponibilidad final requieren validacion. No garantizar salidas entre semana sin consultar al equipo.",
             "Pet-friendly sujeto a coordinacion; no prometer que las mascotas ingresan a la mina o a todos los lugares.",
-            "La ruta CORE es Borbur - Coscuez - Borbur, en transporte local convencional. PRIME agrega el recorrido en 4x4 a Fura y Tena el segundo dia. No llamar 4x4 a todos los traslados.",
+            "El traslado local mixto no requiere carro propio. Solo PRIME agrega la excursion en 4x4 a Fura y Tena el segundo dia.",
             "BASIC es pasadia: sin alojamiento. CORE y PRIME incluyen 1 noche."
           ],
           "media": {
             "gallery": [
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/coscuez_mine_01.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/01.jpg",
                 "caption": "Mina de esmeraldas en Coscuez",
                 "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/coscuez_mine_02.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/02.jpg",
                 "caption": "Mina de esmeraldas en Coscuez",
                 "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/coscuez_mine_03.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/03.jpg",
                 "caption": "Mina de esmeraldas en Coscuez",
                 "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/coscuez_mine_04.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/04.jpg",
                 "caption": "Mina de esmeraldas en Coscuez",
                 "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/coscuez_mine_05.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/05.jpg",
                 "caption": "Mina de esmeraldas en Coscuez",
                 "type": "mine"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/coscuez_mine_06.jpg",
-                "caption": "Mina de esmeraldas en Coscuez",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/coscuez_mine_07.jpg",
-                "caption": "Mina de esmeraldas en Coscuez",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/coscuez_mine_08.jpg",
-                "caption": "Mina de esmeraldas en Coscuez",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/mine/coscuez_mine_09.jpg",
-                "caption": "Mina de esmeraldas en Coscuez",
-                "type": "mine"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/hotel/borbur_hotel_01.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/hotel/01.jpg",
                 "caption": "Hotel rural en San Pablo de Borbur, Coscuez",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/hotel/borbur_hotel_02.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/hotel/02.jpg",
                 "caption": "Hotel rural en San Pablo de Borbur, Coscuez",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/hotel/borbur_hotel_03.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/hotel/03.jpg",
                 "caption": "Hotel rural en San Pablo de Borbur, Coscuez",
                 "type": "hotel"
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/hotel/borbur_hotel_04.jpg",
-                "caption": "Hotel rural en San Pablo de Borbur, Coscuez",
-                "type": "hotel"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/hotel/borbur_hotel_05.jpg",
-                "caption": "Hotel rural en San Pablo de Borbur, Coscuez",
-                "type": "hotel"
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/borbur_fura_01.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/01.jpg",
                 "caption": "Excursión a Fura y Tena, plan PRIME en Coscuez",
                 "type": "furaytena",
                 "planIds": [
@@ -1363,7 +1267,7 @@
                 ]
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/borbur_fura_02.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/02.jpg",
                 "caption": "Excursión a Fura y Tena, plan PRIME en Coscuez",
                 "type": "furaytena",
                 "planIds": [
@@ -1371,7 +1275,7 @@
                 ]
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/borbur_fura_03.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/03.jpg",
                 "caption": "Excursión a Fura y Tena, plan PRIME en Coscuez",
                 "type": "furaytena",
                 "planIds": [
@@ -1379,31 +1283,7 @@
                 ]
               },
               {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/borbur_fura_04.jpg",
-                "caption": "Excursión a Fura y Tena, plan PRIME en Coscuez",
-                "type": "furaytena",
-                "planIds": [
-                  "prime_2d1n_coscuez"
-                ]
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/borbur_fura_05.jpg",
-                "caption": "Excursión a Fura y Tena, plan PRIME en Coscuez",
-                "type": "furaytena",
-                "planIds": [
-                  "prime_2d1n_coscuez"
-                ]
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/borbur_fura_06.jpg",
-                "caption": "Excursión a Fura y Tena, plan PRIME en Coscuez",
-                "type": "furaytena",
-                "planIds": [
-                  "prime_2d1n_coscuez"
-                ]
-              },
-              {
-                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/borbur_fura_07.jpg",
+                "url": "https://cdn.andeanscapes.com/whatsapp_bot/media/emerald_mining_tour/coscuez/gallery/furaytena/04.jpg",
                 "caption": "Excursión a Fura y Tena, plan PRIME en Coscuez",
                 "type": "furaytena",
                 "planIds": [
@@ -1566,7 +1446,7 @@
               "depositPercentage": 50,
               "name": "BASIC — Coscuez — Pasadia 1 Dia",
               "duration": "1D/0N",
-              "shortDescription": "Pasadia minero en Coscuez: 1 mina guiada, charla esmeraldera y plaza Chacaro, con almuerzo tipico. Llegas sabado 9:00 am y regresas el mismo dia en la tarde. Sin alojamiento.",
+              "shortDescription": "Pasadia minero en Coscuez, ~6h de experiencia: 1 mina caliente guiada, charla esmeraldera y plaza Chacaro, con desayuno y almuerzo. Llegas sabado 9:00 am y regresas el mismo dia en la tarde. Sin alojamiento.",
               "benefits": "La forma de conocer la mina de Coscuez sin noche de alojamiento.",
               "keywords": [
                 "basic",
@@ -1580,8 +1460,8 @@
               "included": [
                 "Charla esmeraldera y visita a plaza Chacaro (~1h)",
                 "Una entrada guiada a mina con equipo de seguridad y seguro de asistencia medica (~2.5h)",
-                "1 almuerzo tipico (~1h)",
-                "Transporte local Borbur - Coscuez - Borbur (~2h)",
+                "2 comidas: desayuno y almuerzo",
+                "Transporte local Borbur - Coscuez - Borbur (~2h, mixto: 4x4 y via pavimentada)",
                 "Guias especializados de la region; tour en espanol"
               ],
               "notIncludedUnlessConfirmed": [
@@ -1595,7 +1475,7 @@
                   "activities": [
                     "Encuentro en parque central de San Pablo de Borbur, 9:00 am",
                     "Charla esmeraldera y plaza Chacaro, visita guiada a una mina; orden exacto por confirmar",
-                    "Almuerzo tipico y regreso a Borbur en la tarde"
+                    "Desayuno y almuerzo; regreso a Borbur en la tarde"
                   ]
                 }
               ],
@@ -1639,7 +1519,7 @@
               "depositPercentage": 50,
               "name": "CORE — Coscuez — 2 Dias / 1 Noche",
               "duration": "2D/1N",
-              "shortDescription": "Una mina y caminata al mirador, con charla esmeraldera, plaza Chacaro, hotel rural privado, hidratacion y 3 comidas. Incluye recorrido por zonas de interes y acompanamiento para compra de esmeraldas.",
+              "shortDescription": "En total ~24h de experiencia: mina caliente, plaza Chacaro, mirador y noche en Borbur.",
               "benefits": "Experiencia minera y cultural en Coscuez, con alojamiento en Borbur y traslados locales.",
               "keywords": [
                 "core",
@@ -1660,11 +1540,11 @@
                 "Una entrada guiada a mina con equipo de seguridad y seguro de asistencia medica (~2.5h)",
                 "Hidratacion",
                 "Caminata al mirador a cielo abierto (~2h)",
-                "Una noche en hotel rural de Borbur: habitacion privada con cama doble y bano privado",
+                "Una noche en hospedaje rural de Borbur: habitacion privada con cama doble, bano privado, agua caliente, WiFi y piscina",
                 "Guias especializados de la region; tour en espanol",
                 "Recorrido por zonas de interes y acompanamiento para compra de esmeraldas",
-                "3 comidas: 1 desayuno, 1 cena y 1 almuerzo tipico (~4h de comidas segun folleto)",
-                "Transporte local convencional Borbur - Coscuez - Borbur (~2h)"
+                "4 comidas: desayuno, almuerzo, cena y desayuno del dia 2",
+                "Transporte local Borbur - Coscuez - Borbur (~2h, mixto: 4x4 y via pavimentada)"
               ],
               "itinerary": [
                 {
@@ -1681,7 +1561,7 @@
                   "title": "Día 2",
                   "activities": [
                     "Desayuno",
-                    "Regreso/cierre en San Pablo de Borbur despues del mediodia; actividades y horario exacto por confirmar"
+                    "Regreso a San Pablo de Borbur; horario exacto por confirmar"
                   ]
                 }
               ],
@@ -1725,7 +1605,7 @@
               "depositPercentage": 50,
               "name": "PRIME — Coscuez — 2 Dias / 1 Noche",
               "duration": "2D/1N",
-              "shortDescription": "Una mina, caminata al mirador y excursion a Fura y Tena el segundo dia en 4x4, con caminata corta y fiambre en Chanares. Hotel rural privado y 5 comidas.",
+              "shortDescription": "En total ~35h de experiencia: mina caliente, mirador, noche en Borbur y excursion a Fura y Tena con experiencia del cacao.",
               "benefits": "Agrega naturaleza y cultura de Fura y Tena a la experiencia minera compartida con CORE.",
               "keywords": [
                 "prime",
@@ -1746,11 +1626,11 @@
                 "Charla esmeraldera y visita a plaza Chacaro (~1h)",
                 "Una entrada guiada a mina con equipo de seguridad y seguro de asistencia medica (~2.5h)",
                 "Caminata al mirador a cielo abierto (~2h)",
-                "Una noche en hotel rural de Borbur: habitacion privada con cama doble y bano privado",
+                "Una noche en hospedaje rural de Borbur: habitacion privada con cama doble, bano privado, agua caliente, WiFi y piscina",
                 "Guias especializados de la region; tour en espanol",
-                "5 comidas: 2 desayunos, 1 cena, 1 almuerzo tipico y 1 almuerzo fiambre en Chanares (~5h de comidas segun folleto)",
-                "Visita guiada a Fura y Tena con caminata corta en Chanares (~3.5h)",
-                "Transporte local Borbur - Coscuez - Borbur y excursion 4x4 a Fura y Tena (~3h de traslados segun folleto)"
+                "5 comidas: desayuno, almuerzo, cena, desayuno y almuerzo final antes de regresar",
+                "Dia 2: excursion guiada a Fura y Tena con caminata, cacao y almuerzo (~5h en total)",
+                "Transporte local Borbur - Coscuez - Borbur (~2h, mixto: 4x4 y via pavimentada)"
               ],
               "itinerary": [
                 {
@@ -1767,10 +1647,9 @@
                   "title": "Día 2",
                   "activities": [
                     "Desayuno",
-                    "Traslado 4x4 a Fura y Tena",
-                    "Visita y caminata corta en Chanares",
-                    "Almuerzo fiambre en Chanares despues de la visita",
-                    "Regreso a San Pablo de Borbur despues del mediodia; horario exacto por confirmar"
+                    "Trayecto 4x4 a Fura y Tena (~2h)",
+                    "Caminata en Chanares y experiencia del cacao (~2h)",
+                    "Almuerzo (~1h) y regreso a San Pablo de Borbur; horario exacto por confirmar"
                   ]
                 }
               ],
@@ -1890,9 +1769,10 @@
           "name": "Coscuez — San Pablo de Borbur",
           "location": "Coscuez, San Pablo de Borbur, Boyaca, Colombia",
           "meetingPoint": "Parque central de San Pablo de Borbur, Boyaca",
+          "quoteValue": "noche en hospedaje rural con piscina, comidas, mina caliente con guía, traslado local en 4x4 y vía pavimentada",
           "route": {
             "fromBogota": "Ruta orientativa por el corredor norte: Bogota - Zipaquira - Ubate - Chiquinquira - Pauna - San Pablo de Borbur. Destino final: parque central del casco urbano, no la mina ni Coscuez. Confirmar navegacion y estado del corredor antes de salir; no usar atajos rurales sin validar.",
-            "localAccess": "Punto de encuentro: parque central de San Pablo de Borbur. Ruta local: Borbur - Coscuez - Borbur; este traslado no es 4x4.",
+            "localAccess": "Punto de encuentro: parque central de San Pablo de Borbur. Ruta local Borbur - Coscuez - Borbur (~2h): traslado mixto en 4x4 y via pavimentada, incluido.",
             "arrivalTips": "Encuentro sabado 9:00 am en el parque central de San Pablo de Borbur. El tiempo depende del punto de salida, trafico, lluvia y estado del corredor. Para evitar depender de un viaje nocturno o una conexion incierta, considerar llegar el dia anterior y coordinar alojamiento adicional; esa noche no esta incluida en CORE ni PRIME (2D/1N).",
             "botRules": [
               "No usar las rutas de Chivor, Ubala, Macanal ni el ferry para orientar este destino.",
@@ -1912,16 +1792,10 @@
               "Coordinar pin exacto y parqueadero; el destino es el parque central de Borbur, no la mina ni una hacienda. Confirmar via, seguridad actual, compatibilidad de carro o moto y logistica el dia anterior y antes de salir. No afirmar verificacion de hoy ni copiar presencia militar de Chivor. Para llegada previa, validar alojamiento adicional y costo: no esta incluido."
             ]
           },
-          "shortDescription": "Aventura minera en Coscuez, San Pablo de Borbur, en el occidente de Boyaca: la tierra de donde viene la leyenda de Fura y Tena, patrimonio de la region. La excursion a los cerros de Fura y Tena va solo en PRIME. Tour en espanol.",
-          "fullDescription": "Experiencia en el occidente de Boyaca. Los tres planes incluyen charla esmeraldera y plaza Chacaro, una entrada guiada a mina con equipo de seguridad y seguro de asistencia medica, traslados locales Borbur - Coscuez - Borbur y guias de la region. BASIC es un pasadia de 1 dia sin alojamiento, con 1 almuerzo tipico. CORE y PRIME son de 2 dias y 1 noche en hotel rural de Borbur con habitacion y bano privados; CORE incluye 3 comidas y agrega caminata al mirador a cielo abierto e hidratacion. PRIME incluye 5 comidas y agrega el segundo dia la excursion 4x4 a Fura y Tena con caminata corta en Chanares. El transporte desde Bogota es opcional y se cobra aparte. Llegada recomendada sabado 9:00 am; regreso domingo despues del mediodia (CORE y PRIME) o el mismo dia en la tarde (BASIC). Anticipo 50%.",
+          "shortDescription": "Aventura minera en Coscuez, San Pablo de Borbur, occidente de Boyaca: clima tropical, uno de los mayores centros de comercio de esmeraldas de Colombia y tierra de los cerros de Fura y Tena, que explican la mitologia de las esmeraldas. Sus minas son calientes, pueden llegar a 50-60 grados, como un sauna: una experiencia distinta a la de Chivor. Gastronomia propia de la region. La excursion a Fura y Tena va solo en PRIME. Tour en espanol.",
+          "fullDescription": "Lo que resuelve Andean Scapes desde el parque central de San Pablo de Borbur (llegar es por cuenta del cliente): traslado local de ~2h, mixto en 4x4 y via pavimentada; guias de la region en todas las actividades y personal de acompanamiento siempre presente en el hospedaje; equipo de seguridad y seguro de asistencia medica. La mina caliente es solo una parte: BASIC ~6h; CORE ~24h y PRIME ~35h desde el encuentro hasta el regreso. El transporte desde Bogota es opcional y se cobra aparte.",
           "included": [
-            "Charla esmeraldera y visita a plaza Chacaro (~1h)",
-            "Una entrada guiada a mina (~2.5h), con equipo de seguridad",
-            "Seguro de asistencia medica durante la experiencia",
-            "Traslados locales Borbur - Coscuez - Borbur",
-            "Guias especializados de la region, tour en espanol",
-            "CORE y PRIME: caminata al mirador a cielo abierto (~2h) y una noche en hotel rural de Borbur, habitacion privada con cama doble y bano privado",
-            "Comidas segun plan: BASIC 1 (almuerzo tipico); CORE 3 (1 desayuno, 1 cena, 1 almuerzo tipico); PRIME 5"
+            "Guias de la region en todas las actividades, tour en espanol"
           ],
           "notIncludedUnlessConfirmed": [
             "Transporte desde Bogota u otra ciudad: servicio privado desde Bogota opcional con costo adicional",
@@ -1932,7 +1806,7 @@
           "mineDetails": {
             "type": "Mina de esmeraldas",
             "multipleMines": false,
-            "notes": "CORE y PRIME incluyen la misma experiencia de una mina. No se publica nombre, profundidad ni tiempo continuo bajo tierra."
+            "notes": "Minas de alta temperatura (pueden llegar a 50-60 grados, tipo sauna): una experiencia unica, distinta a las minas frias de Chivor. CORE y PRIME incluyen la misma experiencia de una mina. No se publica nombre, profundidad ni tiempo continuo bajo tierra."
           },
           "safetyInfo": {
             "equipment": "Equipo de seguridad incluido para el ingreso guiado. No hay inventario detallado publicado para Coscuez.",
@@ -1961,7 +1835,7 @@
               "lang": "es",
               "intent": "road_conditions",
               "question": "¿Puedo llegar en un carro normal?",
-              "answer": "El traslado local incluido entre Borbur y Coscuez se hace en transporte convencional. Si vienes en tu carro, cuentanos que vehiculo tienes y desde donde sales para ayudarte a organizar la llegada. El 4x4 de PRIME se utiliza para Fura y Tena."
+              "answer": "El traslado local incluido entre Borbur y Coscuez es mixto, en 4x4 y via pavimentada, y lo organizamos nosotros. Si vienes en tu carro, cuentanos que vehiculo tienes y desde donde sales para ayudarte a organizar la llegada."
             },
             {
               "lang": "es",
@@ -1973,9 +1847,15 @@
         }
       },
       "siteSelection": {
-        "context": "En Colombia hay dos regiones esmeralderas y operamos en las dos. En las dos el equipo valida las condiciones operativas antes de cada salida. Quedan a una distancia parecida de Bogota (unas 5-6 horas) y cada una es una experiencia unica: no hay una mejor que la otra. Las dos tienen mina real de esmeraldas con guias de la region, naturaleza y caminata. Chivor, en el oriente de Boyaca (Valle de Tenza): un paisaje rodeado de agua y noche en la Hacienda El Recuerdo. Coscuez, en el occidente de Boyaca (San Pablo de Borbur): la tierra de la leyenda de Fura y Tena, hotel rural en el pueblo y charla esmeraldera en la plaza Chacaro; la excursion a los cerros de Fura y Tena va solo en PRIME. Compara por el lugar: si el cliente no hablo de moto, carro, 4x4 o ruta, no llames offroad a Chivor ni menciones 4x4. Si hablo de eso, cuentale que Chivor es la mas offroad, sin descartar Coscuez; el 4x4 de Chivor es el traslado local desde el pueblo, no un vehiculo que deba traer. Deja que el cliente elija. Si no tiene preferencia, sugiere Chivor como punto de partida.",
+        "context": "En Colombia hay dos regiones esmeralderas y operamos en las dos. En las dos el equipo valida las condiciones operativas antes de cada salida. Quedan a una distancia parecida de Bogota (unas 5-6 horas) y cada una es una experiencia unica: no hay una mejor que la otra. Las dos tienen mina real de esmeraldas con guias de la region, naturaleza y caminata. Chivor, en el oriente de Boyaca (Valle de Tenza): clima mas frio, minas frias, montanas, cascadas y embalse, y noche en la Hacienda El Recuerdo. Coscuez, en el occidente de Boyaca (San Pablo de Borbur): clima tropical, minas calientes, la tierra de la leyenda de Fura y Tena, hospedaje rural en el pueblo y comercio de esmeraldas en la plaza Chacaro; la excursion a los cerros de Fura y Tena va solo en PRIME. Compara por el lugar: si el cliente no hablo de moto, carro, 4x4 o ruta, no llames offroad a Chivor ni menciones 4x4. Si hablo de eso, cuentale que Chivor es la mas offroad, sin descartar Coscuez; el 4x4 de Chivor es el traslado local desde el pueblo, no un vehiculo que deba traer. Deja que el cliente elija. Si no tiene preferencia, sugiere Chivor como punto de partida.",
         "defaultSiteId": "chivor"
       },
+      "cultureReels": [
+        {
+          "url": "https://www.instagram.com/reels/DeCSQOhRmlT/",
+          "description": "Por que la cultura esmeraldera es importante para la gente de la region; vale para Chivor y para Coscuez."
+        }
+      ],
       "name": "Emerald Mining Tour",
       "agePolicy": {
         "minimumAge": 5,
@@ -1994,13 +1874,7 @@
       "emeraldPolicy": {
         "guaranteed": false,
         "notes": "Encontrar una esmeralda no esta garantizado: puede pasar, pero la experiencia vale por la cultura esmeraldera, la naturaleza y la gastronomia de la zona. Si se halla alguna piedra, se maneja en el momento con los mineros y el guia, que comparten lo encontrado. No prometer hallazgos ni explicar la operacion de las minas."
-      },
-      "cultureReels": [
-        {
-          "url": "https://www.instagram.com/reels/DeCSQOhRmlT/",
-          "description": "Por que la cultura esmeraldera es importante para la gente de la region; vale para Chivor y para Coscuez."
-        }
-      ]
+      }
     }
   }
 }

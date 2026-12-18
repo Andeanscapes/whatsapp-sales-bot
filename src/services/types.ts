@@ -30,6 +30,7 @@ export interface ProcessMessageInput {
   message: string;
   messageId?: string;
   storeInbound?: boolean;
+  metaSentAt?: string;
   /**
    * Set when this inbound was classified as accepting the follow-up permission.
    * Passed through to the prompt so the model acknowledges the permission and does
@@ -97,6 +98,7 @@ export interface ProcessMessageOutput {
    */
   requestedGalleryImages?: string[];
   priceJustGiven: boolean;
+  quotedPlanIdForFollowup?: string;
   /**
    * The customer switched to another plan after a quote. Delivery treats it like a
    * price turn: the new plan's card carries the reply, because the previous card
@@ -121,6 +123,8 @@ export interface ProcessMessageOutput {
    * engine early returns, which never show a card.
    */
   cardPlanIds?: string[];
+  /** Two verbatim parts of one validated reply, in delivery order. */
+  quotePhotos?: { first: string; second: string; url: string };
   /** Price objection turn: only a uniquely quoted alternative may show a plan card. */
   priceObjectionThisTurn?: boolean;
   /**

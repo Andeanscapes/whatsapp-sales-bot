@@ -457,6 +457,9 @@ describe('attribution ledger', () => {
     expect(funnel()).toMatchObject({ continued: 0, groupKnown: 0, servedByOtherModelTurns: 0, costUsd: 2 });
     repos.message.addMessage({ customer_phone: phone, direction: 'outbound', message_type: 'text',
       created_at: new Date().toISOString(), reply_source: 'llm', llm_usage_id: selected });
+    // Both photo captions come from the same generation, including on failover.
+    repos.message.addMessage({ customer_phone: phone, direction: 'outbound', message_type: 'text',
+      body: '¿Les reviso cupo?', created_at: new Date().toISOString(), reply_source: 'llm', llm_usage_id: selected });
     inbound();
     repos.conversation.upsert(phone, { collected_people: 3, converted_at: '2099-01-01T00:00:00.000Z' });
     expect(funnel()).toMatchObject({ continued: 1, groupKnown: 1, servedByOtherModelTurns: 1 });

@@ -21,6 +21,8 @@ export interface StoredMessage {
   llm_usage_id?: number | null;
   /** 'llm' = model text; 'fixed' = engine copy (fallback, opt-out, handed-off). Absent before attribution. */
   reply_source?: 'llm' | 'fixed' | null;
+  quoted_plan_id?: string;
+  meta_sent_at?: string;
 }
 
 export interface RecentMessage {
@@ -92,6 +94,18 @@ export interface ConversationRepository {
     windowExpiryIso: string;
     limit: number;
   }): ConsentAskCandidateRow[];
+  /**
+   * Bot-held leads whose latest accepted quote is due, inside the free-form window, no persuasion reached
+   * Meta since `cooldownSinceIso`, and no consent ask waiting for an answer.
+   */
+  listPersuasionCandidates(input: {
+    maxAttempts: number;
+    allowlist: string[];
+    silentSinceIso: string;
+    windowExpiryIso: string;
+    cooldownSinceIso: string;
+    limit: number;
+  }): PersuasionCandidateRow[];
   /**
    * Broad recurring candidates past the shortest interval. Exact exponential
    * due filtering and the dispatch batch limit run together in the service so
@@ -306,6 +320,20 @@ export interface ConsentAskCandidateRow {
   consent_session: number;
 }
 
+/** A quoted lead eligible for the post-quote persuasion photos. */
+export interface PersuasionCandidateRow {
+  customer_phone: string;
+  language: string | null;
+  collected_plan: string;
+  selected_experience_id: string | null;
+  /** Customer's last inbound — window origin. */
+  anchor_at: string;
+  quote_id: number;
+  quote_at: string;
+  /** Live consent status; a lead not yet asked still has the consent ask ahead. */
+  subscription_status: string | null;
+}
+
 /** A consented customer due for the next recurring template send. */
 export interface RecurringCandidateRow {
   customer_phone: string;
@@ -326,7 +354,7 @@ export interface RecurringCandidateRow {
  * for recurring — never a calendar key, which would
  * silently cap sends at one per calendar month and make short dev intervals untestable.
  */
-export type FollowupSubscriptionEventKind = 'consent_ask' | 'recurring';
+export type FollowupSubscriptionEventKind = 'consent_ask' | 'recurring' | 'persuasion';
 export type FollowupSubscriptionEventStatus = 'due' | 'claimed' | 'dispatching' | 'accepted' | 'delivered' | 'failed' | 'uncertain' | 'cancelled';
 
 export interface FollowupSubscriptionEventRow {
@@ -498,6 +526,7 @@ export interface UnansweredInbound {
 }
 
 export interface MessageRepository {
+  latestMessageId(phone: string): number | null;
   addMessage(msg: StoredMessage): void;
   /**
    * Bot-mode conversations whose newest row is an inbound text received in
@@ -518,6 +547,7 @@ export interface MessageRepository {
   getLastInboundBodies(phone: string, limit?: number): { body: string | null }[];
   getLastInboundBody(phone: string): string | null;
   getLastInboundAt(phone: string): string | null;
+  getServiceWindowAnchor(phone: string): string | null;
   /** Newest inbound rows, newest first, with their time. */
   getRecentInbound(phone: string, limit: number): { body: string | null; created_at: string }[];
   /**

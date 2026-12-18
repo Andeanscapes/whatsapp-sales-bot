@@ -6,6 +6,7 @@ import {
   consentThresholdMs,
   devAllowlist,
   hasFollowupPermission,
+  canPersuade,
   parseStoredTimestamp,
   FREE_FORM_WINDOW_MS,
 } from '../services/followup-service.js';
@@ -58,13 +59,14 @@ export async function followupStatusHandler(ctx: CommandContext): Promise<string
   const now = Date.now();
   const subscription = ctx.repos.followupSubscription.getByPhone(phone);
   const events = ctx.repos.followupSubscriptionEvent.listByPhone(phone, EVENT_LIMIT);
-  const lastInbound = ctx.repos.message.getLastInboundAt(phone);
+  const lastInbound = ctx.repos.message.getServiceWindowAnchor(phone);
   const lastDirection = ctx.repos.message.getLastMessageDirection(phone);
 
   const lines: string[] = ['*Follow-up*', `Phone: ${phone}`];
 
   lines.push('', '*Switches*');
   lines.push(`consent ask: ${env.FOLLOWUP_CONSENT_ASK_ENABLED ? 'ON' : 'OFF'}`);
+  lines.push(`fotos poscotización: ${env.FOLLOWUP_PERSUASION_ENABLED ? 'ON' : 'OFF'} · permitidas: ${canPersuade(ctx.repos, phone) ? 'SI' : 'NO'}`);
   lines.push(`one-shot template: ${env.ALLOW_FOLLOWUP_TEMPLATE ? 'ON' : 'OFF'}`);
   lines.push(`recurring: ${env.FOLLOWUP_RECURRING_ENABLED ? 'ON' : 'OFF'}`);
   const allowlist = devAllowlist();

@@ -154,9 +154,9 @@ tail's exit code, so a failing gate looks green. Run gates bare or capture
   missing final question — it never writes the marker, the question, or the copy
 - Never write a runtime cue name plus a colon (`QUOTE LOCK:`) as prose in a skill MD:
   it leaks a fake state marker into every prompt
-- Conversation is natural-inbound only; automated outbound is limited to the three
+- Conversation is natural-inbound only; automated outbound is limited to the four
   gated paths in `followup-service.ts` (one-shot template, consent ask, recurring
-  template). The consent ask is the only model-written outbound
+  template, post-quote persuasion). The model writes the consent ask and persuasion captions.
 - Never log: `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, `WHATSAPP_APP_SECRET`, `TELEGRAM_BOT_TOKEN`
 - Bind Fastify to `127.0.0.1`
 - Never use `any`

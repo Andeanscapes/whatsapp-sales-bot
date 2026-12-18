@@ -32,7 +32,7 @@ export const CUSTOMER_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
  * customer's last inbound message. Returns false when the window is closed.
  */
 export function isWithinServiceWindow(repos: Repositories, phone: string, now: Date = new Date()): boolean {
-  const lastInboundAt = repos.message.getLastInboundAt(phone);
+  const lastInboundAt = repos.message.getServiceWindowAnchor(phone);
   if (!lastInboundAt) return false;
   return now.getTime() - new Date(lastInboundAt).getTime() < CUSTOMER_SERVICE_WINDOW_MS;
 }

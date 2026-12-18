@@ -261,6 +261,21 @@ export const envSchema = z.object({
    */
   FOLLOWUP_TEMPLATE_IMAGE_TYPE: z.string().default(''),
 
+  // --- Post-quote persuasion (free-form, LLM-written photo captions, inside the 24h window) ---
+  // Its own switch: never alias it with the consent ask or the template paths.
+  FOLLOWUP_PERSUASION_ENABLED: boolSchema.default(false),
+  /** Legacy setting name; measured from the accepted quote, not the inbound. */
+  FOLLOWUP_PERSUASION_HOURS_AFTER_INBOUND: z.coerce.number().int().min(1).max(23).catch(1),
+  /** Dev-only: seconds instead of hours. Rejected in production. */
+  FOLLOWUP_DEV_PERSUASION_SECONDS: z.coerce.number().int().nonnegative().catch(0),
+  /**
+   * Ordered gallery themes, one photo per slot (e.g. `mine,hotel`). Feed
+   * vocabulary lives here, not in TypeScript. On a plan without a night the lodging
+   * theme becomes the plan's own gallery theme.
+   */
+  FOLLOWUP_PERSUASION_IMAGE_TYPES: z.string().refine(value => value.split(',').length <= 2,
+    'At most two persuasion photos').default(''),
+
   // --- Stages 3-4: recurring approved template (allowed OUTSIDE the 24h window) ---
   FOLLOWUP_RECURRING_ENABLED: boolSchema.default(false),
   /** First production interval; later intervals multiply by 3 (1, 3, 9, 27…). */
@@ -435,6 +450,9 @@ export const envSchema = z.object({
   }
   if (value.FOLLOWUP_DEV_CONSENT_SECONDS > 0) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'FOLLOWUP_DEV_CONSENT_SECONDS must be 0 in production', path: ['FOLLOWUP_DEV_CONSENT_SECONDS'] });
+  }
+  if (value.FOLLOWUP_DEV_PERSUASION_SECONDS > 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'FOLLOWUP_DEV_PERSUASION_SECONDS must be 0 in production', path: ['FOLLOWUP_DEV_PERSUASION_SECONDS'] });
   }
   if (value.FOLLOWUP_DEV_RECURRING_SECONDS > 0) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'FOLLOWUP_DEV_RECURRING_SECONDS must be 0 in production', path: ['FOLLOWUP_DEV_RECURRING_SECONDS'] });

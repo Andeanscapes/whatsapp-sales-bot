@@ -213,6 +213,8 @@ describe('followup consent grant ledger — write paths', () => {
     repos.conversation.upsert(PHONE, { language: 'es' });
 
     await followupGrantHandler({ repos, chatId: 111, args: [PHONE] });
+    expect(repos.followupConsent.hasConsent(PHONE)).toBe(false);
+    await followupGrantHandler({ repos, chatId: 111, args: [PHONE, 'confirm'] });
 
     const history = repos.followupConsentGrant.listByPhone(PHONE);
     expect(history).toHaveLength(1);
@@ -250,7 +252,7 @@ describe('followup consent grant ledger — write paths', () => {
   it('keeps the full permission history across a grant then a block', async () => {
     repos.conversation.upsert(PHONE, { language: 'es' });
 
-    await followupGrantHandler({ repos, chatId: 111, args: [PHONE] });
+    await followupGrantHandler({ repos, chatId: 111, args: [PHONE, 'confirm'] });
     await blockHandler({ repos, chatId: 111, args: [PHONE] });
 
     const history = repos.followupConsentGrant.listByPhone(PHONE);

@@ -108,6 +108,7 @@ const referralText = (max: number) => z.string().transform(value => value.slice(
  * identifies the sender; a message with neither is skipped as `missing_sender`.
  */
 const messageSchema = z.object({
+  timestamp: z.unknown().optional(),
   from: z.string().optional(),
   from_user_id: z.string().optional(),
   id: z.string(),
@@ -467,7 +468,11 @@ export function extractWebhookItems(body: unknown): WebhookExtraction {
         }
         const raw = toExtracted(message);
         // Inbound text reaches storage, the operator relay and the LLM without hidden characters.
-        const extracted = raw ? { ...raw, text: stripInvisibleUnicode(raw.text) } : null;
+        const sent = parsed.data.timestamp;
+        const seconds = typeof sent === 'string' || typeof sent === 'number' ? String(sent) : '';
+        const timestamp = /^\d{10}$/.test(seconds)
+          ? new Date(Math.min(Number(seconds) * 1000, Date.now())).toISOString() : '';
+        const extracted = raw ? { ...raw, timestamp, text: stripInvisibleUnicode(raw.text) } : null;
         if (extracted) messages.push(bsuid ? { ...extracted, bsuid } : extracted);
         else {
           skipped.push({ level: 'message', reason: 'unsupported_type', messageType: parsed.data.type });
@@ -557,6 +562,7 @@ export async function forwardBridgeMessage(repos: Repositories, msg: ExtractedMe
     direction: 'inbound',
     message_type: msg.type,
     body: msg.text,
+    meta_sent_at: msg.timestamp,
     created_at: new Date().toISOString(),
     raw_json: null,
   });
@@ -651,6 +657,7 @@ export async function forwardPostHandoffMessage(repos: Repositories, msg: Extrac
       direction: 'inbound',
       message_type: 'text',
       body: msg.text,
+      meta_sent_at: msg.timestamp,
       created_at: new Date().toISOString(),
       raw_json: null,
     });
@@ -674,6 +681,7 @@ export async function forwardPostHandoffMessage(repos: Repositories, msg: Extrac
     direction: 'inbound',
     message_type: 'text',
     body: msg.text,
+    meta_sent_at: msg.timestamp,
     created_at: new Date().toISOString(),
     raw_json: null,
   });
@@ -752,6 +760,7 @@ export async function forwardPostHandoffMedia(repos: Repositories, msg: Extracte
     direction: 'inbound',
     message_type: msg.type,
     body: msg.text || '',
+    meta_sent_at: msg.timestamp,
     created_at: new Date().toISOString(),
     raw_json: null,
   });
@@ -875,6 +884,7 @@ export async function notifyAssignedLineIfDormant(repos: Repositories, msg: Extr
       direction: 'inbound',
       message_type: msg.type,
       body: msg.text || '',
+      meta_sent_at: msg.timestamp,
       created_at: new Date().toISOString(),
       raw_json: null,
     });
@@ -930,6 +940,36 @@ interface ReplyCarryingImage {
    * their feed caption, so the reply still arrives last under its own card.
    */
   leadingCards?: { url: string; mediaId: string; caption: string }[];
+}
+
+async function sendClaimedCaption(
+  repos: Repositories,
+  msg: ExtractedMessage,
+  image: { url: string; mediaId: string; flow: string },
+  reservationId: number,
+  caption: string,
+  sequence = 0,
+): Promise<{ messageId: string | null } | null> {
+  if (caption.length > MAX_IMAGE_CAPTION_CHARS || isBridgeActive(repos, msg.from)) {
+    releaseImageReservation(repos, reservationId);
+    return null;
+  }
+  let messageId: string | null = null;
+  try {
+    messageId = messageIdOf(await sendImageUrl(msg.from, image.url, caption));
+  } catch (err) {
+    logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: image.flow });
+    // Meta may already hold the caption. Keep its claim and never repeat it as text.
+    if (!(err instanceof WhatsAppSendError && err.deliveryUncertain)) {
+      releaseImageReservation(repos, reservationId);
+      return null;
+    }
+  }
+  recordOutboundMedia(repos, {
+    phone: msg.from, url: image.url, mediaId: image.mediaId, caption, sequence,
+    carriedReply: true, flow: image.flow, turnInboundMessageId: msg.id,
+  });
+  return { messageId };
 }
 
 /** A price turn, or a switch to another plan after a quote, shows the plan card. */
@@ -1046,7 +1086,10 @@ function withTurnDeadline(task: Promise<void>, msg: ExtractedMessage): Promise<v
  */
 export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedMessage[]): number {
   let enqueued = 0;
-  const messages = incoming.map(msg => ({ ...msg, from: resolveCustomerKey(repos, msg) }));
+  const messages = incoming.map(msg => ({
+    ...msg, from: resolveCustomerKey(repos, msg),
+    timestamp: msg.timestamp || new Date().toISOString(),
+  }));
   for (const msg of messages) {
     logger.info({ from: msg.from, type: msg.type, msgId: msg.id, textLen: msg.type === 'text' ? msg.text.length : undefined }, '[WEBHOOK] incoming WhatsApp message');
     if (!isWebhookSenderAllowed(msg.from)) {
@@ -1085,6 +1128,7 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
             direction: 'inbound',
             message_type: msg.type,
             body: msg.text || '',
+            meta_sent_at: msg.timestamp,
             created_at: new Date().toISOString(),
             raw_json: null,
           });
@@ -1106,6 +1150,7 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
             direction: 'inbound',
             message_type: msg.type,
             body: msg.text || '',
+            meta_sent_at: msg.timestamp,
             created_at: new Date().toISOString(),
             raw_json: null,
             media_id: msg.media?.id,
@@ -1174,6 +1219,7 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                 direction: 'inbound',
                 message_type: 'text',
                 body: msg.text,
+                meta_sent_at: msg.timestamp,
                 created_at: new Date().toISOString(),
                 raw_json: null,
               });
@@ -1211,6 +1257,7 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
             consentAcceptedThisTurn,
             consentDeclinedThisTurn,
             storeInbound: !consentDecisionStored,
+            metaSentAt: msg.timestamp,
           });
         } catch (err) {
           logSystemError('webhook_process', 'error', err, { phone: msg.from });
@@ -1254,6 +1301,7 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
           let sent = false;
           // Meta id of the message that carried the reply; only an in-chat consent ask needs it.
           let replyMessageId: string | null = null;
+          let quoteCardAccepted = true;
 
           logger.info({ phone: msg.from, replyLen: result.reply.length, usedAi: result.usedAi, score: result.leadScore, alert: result.shouldAlertOwner, image: result.shouldSendImage, requestedPhotos: result.requestedGalleryImages?.length ?? 0 }, '[WEBHOOK] bot reply triggered');
 
@@ -1386,10 +1434,11 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
           if (requestedGallery.length > 0 && showsPlanCard(result)) {
             logger.info({ phone: msg.from }, '[WEBHOOK] plan card suppressed — requested gallery carries this reply');
           }
-          if (proactiveGallerySuppressed && (result.requestedGalleryImages?.length ?? 0) > 0) {
+          if (proactiveGallerySuppressed && !result.quotePhotos && (result.requestedGalleryImages?.length ?? 0) > 0) {
             logger.info({ phone: msg.from }, '[WEBHOOK] proactive gallery suppressed — plan card carries this reply');
           }
           let replyImageAttempted = false;
+          let replyBody = result.reply;
           // Comparison turn: the other plans' cards go first, so the reply still lands
           // last under its own card. Each card keeps its own 72h claim.
           for (const card of replyImage?.leadingCards ?? []) {
@@ -1428,39 +1477,46 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
           }
           // `.length` counts UTF-16 units while Meta counts characters, so surrogate
           // pairs (emoji) make this guard conservative — never permissive.
+          const pair = proactiveGallerySuppressed && result.quotePhotos
+            && result.quotePhotos.first.length <= MAX_IMAGE_CAPTION_CHARS
+            && result.quotePhotos.second.length <= MAX_IMAGE_CAPTION_CHARS
+            ? result.quotePhotos : undefined;
           if (replyImage
-            && result.reply.length <= MAX_IMAGE_CAPTION_CHARS
+            && (pair || result.reply.length <= MAX_IMAGE_CAPTION_CHARS)
             && !isBridgeActive(repos, msg.from)
             && canSendImage(repos, msg.from)) {
             const reservationId = reserveImageSend(repos, msg.from, replyImage.mediaId);
             if (reservationId != null) {
               replyImageAttempted = true;
-              try {
-                if (!await pacer.pace()) {
-                  releaseImageReservation(repos, reservationId);
-                } else if (isBridgeActive(repos, msg.from)) {
-                  releaseImageReservation(repos, reservationId);
-                } else {
-                  replyMessageId = messageIdOf(await sendImageUrl(msg.from, replyImage.url, result.reply));
-                  sent = true;
-                  recordOutboundMedia(repos, {
-                    phone: msg.from,
-                    url: replyImage.url,
-                    mediaId: replyImage.mediaId,
-                    caption: result.reply,
-                    carriedReply: true,
-                    flow: replyImage.flow,
-                    turnInboundMessageId: msg.id,
+              const photoId = pair && galleryMediaIdFromUrl(pair.url);
+              if (!await pacer.pace()) {
+                releaseImageReservation(repos, reservationId);
+              } else {
+                const photoClaim = photoId && remainingGalleryImageBudget(repos, msg.from) > 0
+                  ? reserveImageSend(repos, msg.from, photoId) : null;
+                const caption = pair && photoClaim != null ? pair.first : result.reply;
+                const delivery = await sendClaimedCaption(repos, msg, replyImage, reservationId, caption);
+                sent = delivery != null;
+                replyMessageId = delivery?.messageId ?? null;
+                if (!sent && photoClaim != null) releaseImageReservation(repos, photoClaim);
+                if (sent && pair && photoId && photoClaim != null) {
+                  quoteCardAccepted = !!replyMessageId;
+                  // The card may already be visible. Only the remaining paragraph can fall back to text.
+                  galleryDeliveryStarted = true;
+                  repos.message.addMessage({
+                    customer_phone: msg.from, direction: 'outbound', message_type: 'text',
+                    body: pair.first, created_at: new Date().toISOString(),
+                    llm_usage_id: result.llmGeneration?.usageId ?? null,
+                    reply_source: result.llmGeneration ? 'llm' : 'fixed',
                   });
+                  replyBody = pair.second;
+                  const second = await sendClaimedCaption(repos, msg, {
+                    url: pair.url, mediaId: photoId, flow: 'requested_gallery',
+                  }, photoClaim, replyBody, 1);
+                  sent = second != null;
+                  replyMessageId = second?.messageId ?? null;
+                  if (sent) markLlmGalleryShown(repos, msg.from);
                 }
-              } catch (err) {
-                // An uncertain delivery is terminal (see sendTextWithId): Meta may
-                // hold the message, so re-sending the same copy as text would show
-                // the customer the reply twice. Keep the claim and treat it as sent.
-                const uncertain = err instanceof WhatsAppSendError && err.deliveryUncertain;
-                if (!uncertain) releaseImageReservation(repos, reservationId);
-                sent = uncertain;
-                logSystemError('whatsapp_send', 'error', err, { phone: msg.from, flow: replyImage.flow });
               }
             }
           }
@@ -1472,7 +1528,7 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
               // Once a gallery photo may have shipped, the reply is part of that
               // atomic burst and cannot be cancelled by a newer inbound.
               if (galleryDeliveryStarted || await pacer.pace()) {
-                replyMessageId = messageIdOf(await sendText(msg.from, result.reply));
+                replyMessageId = messageIdOf(await sendText(msg.from, replyBody));
                 sent = true;
               }
             } catch (err) {
@@ -1489,9 +1545,11 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                 customer_phone: msg.from,
                 direction: 'outbound',
                 message_type: 'text',
-                body: result.reply,
+                body: replyBody,
                 created_at: new Date().toISOString(),
                 ...(consentAskId ? { whatsapp_message_id: consentAskId } : {}),
+                ...(replyMessageId && quoteCardAccepted && !bridgeActiveAtDelivery && !result.consentAskInChat
+                  && result.quotedPlanIdForFollowup ? { quoted_plan_id: result.quotedPlanIdForFollowup } : {}),
                 llm_usage_id: result.llmGeneration?.usageId ?? null,
                 reply_source: result.llmGeneration ? 'llm' : 'fixed',
               });

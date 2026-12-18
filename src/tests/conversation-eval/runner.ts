@@ -289,8 +289,7 @@ export function applyScenarioSeeds(ctx: RunContext, scenario: Scenario): () => v
  * arrives after a real silence. Message rows and the conversation timestamps the
  * returning-customer logic reads are shifted together.
  */
-function ageConversation(ctx: RunContext, days: number): void {
-  const shift = `-${days} days`;
+function ageConversation(ctx: RunContext, shift: string): void {
   ctx.db.prepare(`UPDATE messages SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, ?) WHERE customer_phone = ?`)
     .run(shift, ctx.customerPhone);
   for (const column of ['first_seen_at', 'last_seen_at', 'price_given_at', 'handed_off_at', 'entry_marker_at']) {
@@ -305,7 +304,7 @@ export async function runTurn(
   turnNumber: number,
   mode: 'deterministic' | 'live' = 'deterministic',
 ): Promise<TurnRecord> {
-  if (turnDef.gapDaysBefore) ageConversation(ctx, turnDef.gapDaysBefore);
+  if (turnDef.gapDaysBefore) ageConversation(ctx, `-${turnDef.gapDaysBefore} days`);
   // Replayed rows are backdated (see below), so a seed that records "when this
   // happened" has to use the same clock. `setPriceGiven` stamps the real clock:
   // on a replayed turn that puts the quote AFTER the history it belongs to, and
@@ -313,6 +312,14 @@ export async function runTurn(
   // so the post-quote cupo offer never fired (two-doubts-then-cupo-offer 85 -> 62).
   const isBackdatedReplay = mode === 'live' && Boolean(turnDef.replay);
   const replayBaseMs = Date.now() - REPLAY_HISTORY_GAP_MS + turnNumber * REPLAY_TURN_STEP_MS;
+  if (isBackdatedReplay) {
+    // A live opener can be newer than the backdated replay. Keep it before the
+    // replay so REGRESO reads the last actual question, not the opener's.
+    const lastAt = ctx.repos.message.getRecentMessages(ctx.customerPhone, 1)[0]?.createdAt;
+    if (lastAt && Date.parse(lastAt) >= replayBaseMs) {
+      ageConversation(ctx, `-${REPLAY_HISTORY_GAP_MS / 1000} seconds`);
+    }
+  }
   if (turnDef.seedPriceGiven) {
     ctx.repos.conversation.setPriceGiven(ctx.customerPhone);
     if (isBackdatedReplay) {
