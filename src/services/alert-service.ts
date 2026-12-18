@@ -9,9 +9,25 @@ import { RESERVATION_ALERT_COOLDOWN_MS } from './constants.js';
 import { formatAdReferral } from './ad-referral.js';
 import { formatChildAges } from './qualification-format.js';
 import type { AvailabilityRequest } from './types.js';
+import type { OwnerAlertOutboxRow } from '../db/repositories/types.js';
+import { logSystemError } from './error-logger.js';
 
 const ALERT_FETCH_TIMEOUT_MS = 10_000;
 const MAX_ALERT_LENGTH = 4_000;
+/** In-turn retry after a transient failure (timeout, network, 429, 5xx). */
+export const INLINE_RETRY_DELAY_MS = 3_000;
+const MAX_INLINE_RETRY_DELAY_MS = 10_000;
+/** A customer is waiting on the team: queued alerts retry every minute... */
+export const OUTBOX_RETRY_EVERY_MS = 60_000;
+/** ...for 24h, then they are abandoned and reported as critical. */
+export const OUTBOX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** A 'sending' row older than this belongs to a dead worker and may be reclaimed. */
+const OUTBOX_STALE_SENDING_MS = 2 * 60 * 1000;
+const OUTBOX_BATCH = 20;
+/** The handoff turn sends its own alert (with an in-turn retry); the safety net waits past it. */
+export const HANDOFF_ALERT_GRACE_MS = 2 * 60 * 1000;
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 let startupWarned = false;
 
@@ -95,7 +111,7 @@ function fitAlert(body: string): string {
 }
 
 export async function sendAlert(request: AlertRequest, repos: Repositories): Promise<boolean> {
-  const alertType = request.intent === 'reservation_handoff' || request.intent === 'reservation_intent' || request.intent === 'payment_received' || request.intent === 'unsafe_reservation_blocked' || request.intent === 'policy_violation_blocked' || request.intent === 'media_marker_unhonoured' || request.intent === 'quote_mismatch_blocked' || request.intent === 'payment_superseded' || request.intent === 'system_error' || request.intent === 'dynamic_pricing_unavailable' || request.intent === 'call_requested' || request.intent === 'child_under_minimum_age' || request.intent === 'payment_receipt'
+  const alertType = request.intent === 'reservation_handoff' || request.intent === 'reservation_intent' || request.intent === 'payment_received' || request.intent === 'unsafe_reservation_blocked' || request.intent === 'policy_violation_blocked' || request.intent === 'media_marker_unhonoured' || request.intent === 'quote_mismatch_blocked' || request.intent === 'payment_superseded' || request.intent === 'system_error' || request.intent === 'dynamic_pricing_unavailable' || request.intent === 'call_requested' || request.intent === 'child_under_minimum_age' || request.intent === 'payment_receipt' || request.intent === 'handoff_unalerted'
     ? request.intent
     : request.score >= env.URGENT_LEAD_THRESHOLD ? 'urgent' : 'hot';
   const repeatableReservationAlert = alertType === 'reservation_handoff' || alertType === 'reservation_intent' || alertType === 'payment_received';
@@ -124,11 +140,6 @@ export async function sendAlert(request: AlertRequest, repos: Repositories): Pro
 
   const skills = getSkills();
   const template = skills.salesStrategy.ownerAlertTemplate;
-  // Sticky, deterministic assignment. Resolving it here locks the owning line as
-  // soon as the first alert fires (not only at reservation handoff), so every
-  // alert routes to the line that owns the lead. assignLine is idempotent.
-  const assignedLine = assignLine(repos, request.customerPhone);
-
   let body = template
     .replace('{{leadEmoji}}', leadTemperatureEmoji(request.score))
     .replace('{{score}}', String(request.score))
@@ -150,20 +161,66 @@ export async function sendAlert(request: AlertRequest, repos: Repositories): Pro
   const storedContext = storedLeadContext(repos, request.customerPhone);
   if (storedContext) body = `${body}\n\n${storedContext}`;
 
-  let delivered = false;
+  let outcome = await routeAlert(repos, request.customerPhone, body);
+  if (!outcome.delivered && outcome.transient) {
+    // A short network blip should not cost the lead a minute: one more try in-turn.
+    await sleep(Math.min(outcome.retryAfterMs ?? INLINE_RETRY_DELAY_MS, MAX_INLINE_RETRY_DELAY_MS));
+    outcome = await routeAlert(repos, request.customerPhone, body);
+  }
+
+  if (outcome.delivered) {
+    repos.ownerAlert.insert(request.customerPhone, env.ALERT_CHANNEL, request.score, ledgerType, outcome.sentBody);
+    return true;
+  }
+  queueAlert(repos, request.customerPhone, ledgerType, request.score, body, outcome.error);
+  return false;
+}
+
+interface RouteOutcome {
+  delivered: boolean;
+  /** Timeout, network, 429 or 5xx: worth retrying in seconds. */
+  transient: boolean;
+  retryAfterMs: number | null;
+  error: string | null;
+  /** The text actually sent (footer added, capped), recorded in the ledger. */
+  sentBody: string;
+}
+
+function failureKind(err: unknown): { transient: boolean; retryAfterMs: number | null; error: string } {
+  const error = err instanceof Error ? err.message : String(err);
+  // Matched by name, not instanceof: tests mock telegram-bot without the error class.
+  if (err instanceof Error && err.name === 'TelegramRateLimitError' && 'retryAfterMs' in err && typeof err.retryAfterMs === 'number') {
+    return { transient: true, retryAfterMs: err.retryAfterMs, error };
+  }
+  // undici reports connection-level failures as TypeError('fetch failed'); any other
+  // TypeError is a bug, not a network blip, and must not be retried in-turn.
+  const transient = err instanceof Error
+    && (err.name === 'TimeoutError' || err.name === 'AbortError'
+      || (err instanceof TypeError && /fetch failed/i.test(err.message))
+      || /failed: 5\d\d\b/.test(err.message));
+  return { transient, retryAfterMs: null, error };
+}
+
+/** Sends one alert body through the lead's line, the owner fallback or ALERT_CHANNEL. Never throws. */
+async function routeAlert(repos: Repositories, customerPhone: string, baseBody: string): Promise<RouteOutcome> {
+  const delivered = (sentBody: string): RouteOutcome => ({ delivered: true, transient: false, retryAfterMs: null, error: null, sentBody });
+  const failed = (sentBody: string, err: unknown): RouteOutcome => ({ delivered: false, ...failureKind(err), sentBody });
+  // Sticky, deterministic assignment. Resolving it here locks the owning line as
+  // soon as the first alert fires (not only at reservation handoff), so every
+  // alert routes to the line that owns the lead. assignLine is idempotent.
+  const assignedLine = assignLine(repos, customerPhone);
 
   if (assignedLine) {
-    body = `${body}\n\n${bridgeMessages.alertFooter({
+    const body = fitAlert(`${baseBody}\n\n${bridgeMessages.alertFooter({
       label: assignedLine.label,
       agentName: assignedLine.agentName,
       type: assignedLine.type,
       bridge: assignedLine.type === 'bridge',
       displayNumber: isReferralLine(assignedLine) ? assignedLine.displayNumber : undefined,
-    })}`;
-    body = fitAlert(body);
+    })}`);
     try {
       await sendTelegramMessage(assignedLine.telegramChatId, body);
-      delivered = true;
+      return delivered(body);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       logger.warn({ chatId: assignedLine.telegramChatId, reason }, '[ALERT] agent Telegram delivery failed — chat may not have /started the bot');
@@ -172,47 +229,140 @@ export async function sendAlert(request: AlertRequest, repos: Repositories): Pro
       if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID && env.TELEGRAM_CHAT_ID !== assignedLine.telegramChatId) {
         try {
           await sendTelegramMessage(env.TELEGRAM_CHAT_ID, bridgeMessages.fallbackAlert(body));
-          delivered = true;
-        } catch {
+          return delivered(body);
+        } catch (fallbackErr) {
           logger.warn({ chatId: env.TELEGRAM_CHAT_ID }, '[ALERT] fallback owner notification also failed');
+          return failed(body, fallbackErr);
         }
       }
+      return failed(body, err);
     }
-  } else if (env.ALERT_CHANNEL === 'telegram') {
-    body = fitAlert(body);
+  }
+
+  const body = fitAlert(baseBody);
+  if (env.ALERT_CHANNEL === 'telegram') {
     if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
       if (!startupWarned) {
         logger.warn('[ALERT] ALERT_CHANNEL=telegram but TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is empty — alerts will be logged, not sent to Telegram');
         startupWarned = true;
       }
       logger.info({ body }, '[ALERT] log channel (telegram misconfigured)');
-      delivered = true;
-    } else {
-      try {
-        await sendTelegramMessage(env.TELEGRAM_CHAT_ID, body);
-        delivered = true;
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
-        logger.warn({ chatId: env.TELEGRAM_CHAT_ID, reason }, '[ALERT] owner Telegram delivery failed');
-      }
+      return delivered(body);
     }
-  } else if (env.ALERT_CHANNEL === 'whatsapp') {
-    body = fitAlert(body);
+    try {
+      await sendTelegramMessage(env.TELEGRAM_CHAT_ID, body);
+      return delivered(body);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      logger.warn({ chatId: env.TELEGRAM_CHAT_ID, reason }, '[ALERT] owner Telegram delivery failed');
+      return failed(body, err);
+    }
+  }
+  if (env.ALERT_CHANNEL === 'whatsapp') {
     try {
       await sendWhatsAppAlert(body);
-      delivered = true;
+      return delivered(body);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       logger.warn({ reason }, '[ALERT] owner WhatsApp delivery failed');
+      return failed(body, err);
     }
-  } else {
-    body = fitAlert(body);
-    logger.info({ body }, '[ALERT] log channel');
-    delivered = true;
   }
+  logger.info({ body }, '[ALERT] log channel');
+  return delivered(body);
+}
 
-  if (delivered) {
-    repos.ownerAlert.insert(request.customerPhone, env.ALERT_CHANNEL, request.score, ledgerType, body);
+function queueAlert(repos: Repositories, phone: string, alertType: string, score: number, body: string, error: string | null): void {
+  try {
+    const nextAttemptAt = new Date(Date.now() + OUTBOX_RETRY_EVERY_MS).toISOString();
+    const id = repos.ownerAlertOutbox.enqueue({ phone, alertType, score, body, error, nextAttemptAt });
+    logger.warn({ outboxId: id, alertType }, '[ALERT_OUTBOX] undelivered alert queued for retry');
+  } catch (err) {
+    logger.error({ err, alertType }, '[ALERT_OUTBOX] could not queue undelivered alert');
+  }
+}
+
+function bogotaClock(iso: string): string {
+  return new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+}
+
+/** Why a queued alert no longer needs sending, or null when it still does. */
+function supersededReason(repos: Repositories, row: OwnerAlertOutboxRow): string | null {
+  const conversation = repos.conversation.getByPhone(row.customerPhone);
+  if (!conversation) return 'customer_deleted';
+  if (conversation.opt_out_at) return 'opted_out';
+  if (repos.bridgeSession.getByCustomer(row.customerPhone)) return 'bridge_active';
+  if (repos.ownerAlert.wasAlertedSince(row.customerPhone, row.alertType, row.createdAt)) return 'alerted_since';
+  return null;
+}
+
+/**
+ * Retries queued alerts every minute for 24h. Telegram only: it never writes to a
+ * customer, so it adds no outbound path (invariant 10). Never throws.
+ */
+export async function retryQueuedAlerts(repos: Repositories, now: Date = new Date()): Promise<number> {
+  const nowIso = now.toISOString();
+  const staleBefore = new Date(now.getTime() - OUTBOX_STALE_SENDING_MS).toISOString();
+  let delivered = 0;
+  for (const row of repos.ownerAlertOutbox.listDue(nowIso, staleBefore, OUTBOX_BATCH)) {
+    if (!repos.ownerAlertOutbox.claim(row.id, nowIso, staleBefore)) continue;
+    try {
+      const reason = supersededReason(repos, row);
+      if (reason) {
+        repos.ownerAlertOutbox.markSuperseded(row.id, reason);
+        logger.info({ outboxId: row.id, reason }, '[ALERT_OUTBOX] queued alert no longer needed');
+        continue;
+      }
+      const outcome = await routeAlert(repos, row.customerPhone, `${bridgeMessages.lateAlertPrefix(bogotaClock(row.createdAt))}\n\n${row.body}`);
+      if (outcome.delivered) {
+        repos.ownerAlert.insert(row.customerPhone, env.ALERT_CHANNEL, row.score, row.alertType, outcome.sentBody);
+        repos.ownerAlertOutbox.markDelivered(row.id);
+        delivered += 1;
+        logger.warn({ outboxId: row.id, attempts: row.attempts + 1, delayMinutes: Math.round((now.getTime() - Date.parse(row.createdAt)) / 60_000) },
+          '[ALERT_OUTBOX] queued alert delivered late');
+        continue;
+      }
+      const error = outcome.error ?? 'undelivered';
+      if (now.getTime() - Date.parse(row.createdAt) >= OUTBOX_MAX_AGE_MS) {
+        repos.ownerAlertOutbox.markAbandoned(row.id, error);
+        logSystemError('alert_send', 'critical', new Error('Queued owner alert abandoned after 24h'), { phone: row.customerPhone, alertType: row.alertType, attempts: row.attempts + 1 });
+      } else {
+        repos.ownerAlertOutbox.reschedule(row.id, new Date(now.getTime() + OUTBOX_RETRY_EVERY_MS).toISOString(), error);
+      }
+    } catch (err) {
+      repos.ownerAlertOutbox.reschedule(row.id, new Date(now.getTime() + OUTBOX_RETRY_EVERY_MS).toISOString(), err instanceof Error ? err.message : String(err));
+      logger.error({ err, outboxId: row.id }, '[ALERT_OUTBOX] retry failed unexpectedly');
+    }
   }
   return delivered;
+}
+
+/**
+ * Safety net: a lead waiting for the team (human_pending) whose alert was never sent
+ * nor queued, e.g. the process died between the handoff and the send. Pages through
+ * sendAlert, so dedupe, routing, in-turn retry and the queue all apply.
+ */
+export async function recoverUnalertedHandoffs(repos: Repositories, now: Date = new Date()): Promise<string[]> {
+  if (repos.isPaused()) return [];
+  const since = new Date(now.getTime() - OUTBOX_MAX_AGE_MS).toISOString();
+  const enteredBefore = new Date(now.getTime() - HANDOFF_ALERT_GRACE_MS).toISOString();
+  const recovered: string[] = [];
+  for (const lead of repos.ownerAlertOutbox.listUnalertedHandoffs(since, enteredBefore, RESERVATION_ALERT_COOLDOWN_MS, OUTBOX_BATCH)) {
+    const conversation = repos.conversation.getByPhone(lead.customerPhone);
+    const lastInbound = repos.message.getRecentMessages(lead.customerPhone, 10).filter(entry => entry.role === 'user').at(-1)?.content ?? '';
+    logger.warn({ waitingSince: lead.humanPendingAt }, '[ALERT_OUTBOX] lead waiting for the team without an alert');
+    await sendAlert({
+      customerPhone: lead.customerPhone,
+      score: lead.score,
+      intent: 'handoff_unalerted',
+      message: lastInbound,
+      name: String(conversation?.collected_name ?? 'unknown'),
+      date: String(conversation?.collected_date ?? 'unknown'),
+      people: String(conversation?.collected_people ?? 'unknown'),
+      transport: String(conversation?.collected_transport_need ?? 'unknown'),
+      reason: bridgeMessages.unalertedHandoffReason(bogotaClock(lead.humanPendingAt), lead.customerPhone),
+    }, repos);
+    recovered.push(lead.customerPhone);
+  }
+  return recovered;
 }

@@ -236,6 +236,7 @@ All variables are listed in [.env.example](.env.example). Key required vars:
 - `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`
 - `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`
 - `DEEPSEEK_API_KEY`
+- `OPENAI_API_KEY` — optional; required only when `LLM_*_MODEL`, the fallback or an experiment uses `luna`/`terra` ([docs/llm-providers.md](docs/llm-providers.md))
 - `OWNER_NAME`, `PARTNER_NAME` — interpolated into skill files and system prompt; `OWNER_NAME` also drives routing and alerts
 - `BOT_PERSONA_NAME`, `BOT_PERSONA_FULL_NAME`, `BOT_PERSONA_GENDER` — optional; who the bot speaks as (default `OWNER_NAME`, male)
 - `PERSONA_GREETING_IMAGE_ENABLED` — optional; first reply of a new conversation rides on `media.ownerImage` as its caption

@@ -2,6 +2,7 @@ import { buildApp } from './app.js';
 import { env, warnOnDuplicateFollowupTemplates } from './config/env.js';
 import { createAndMigrate } from './db/migrate.js';
 import { createRepositories } from './db/repositories/index.js';
+import { initLlmRouting } from './services/llm/llm-routing.js';
 import { loadSkills, setDynamicService, stripSkillsPricing } from './services/skill-loader.js';
 import { DynamicDataService, shouldStripStaticPricing } from './services/dynamic-data-service.js';
 import { logger } from './config/logger.js';
@@ -13,7 +14,7 @@ import { checkWhatsAppApiHealth, sendStartupStatus, startOperationalHealthMonito
 import { startFollowupScheduler } from './services/followup-service.js';
 import { startFollowupDigestScheduler } from './services/followup-digest.js';
 import { drainWebhookQueue } from './routes/whatsapp-webhook.route.js';
-import { buildRestartNotes, pruneQuarantine, startReliabilityMonitor } from './services/reliability-monitor.js';
+import { buildRestartNotes, pruneQuarantine, startAlertRetryLoop, startReliabilityMonitor } from './services/reliability-monitor.js';
 
 /** Must stay under compose `stop_grace_period` (30s) so Docker never SIGKILLs a drain. */
 const SHUTDOWN_DRAIN_MS = 20_000;
@@ -57,6 +58,7 @@ async function start() {
   pruneQuarantine(repos);
   // Read before anything else logs: the last critical row belongs to the previous process.
   const restartNotes = buildRestartNotes(repos);
+  initLlmRouting(repos);
 
   const app = await buildApp(repos);
 
@@ -68,6 +70,7 @@ async function start() {
   let followupInterval: ReturnType<typeof setInterval> | undefined;
   let digestInterval: ReturnType<typeof setInterval> | undefined;
   let reliabilityInterval: ReturnType<typeof setInterval> | undefined;
+  let alertRetryInterval: ReturnType<typeof setInterval> | undefined;
   try {
     telegramInterval = await startTelegramBot(repos);
   } catch (err) {
@@ -95,6 +98,13 @@ async function start() {
     logger.error(err, '[INIT] failed to start reliability monitor');
   }
 
+  try {
+    // Undelivered team alerts retry every minute; human_pending leads never paged are recovered.
+    alertRetryInterval = startAlertRetryLoop(repos);
+  } catch (err) {
+    logger.error(err, '[INIT] failed to start alert retry loop');
+  }
+
   if (env.NODE_ENV === 'production' || env.STARTUP_DIAGNOSTICS_ENABLED) {
     // Non-blocking: diagnostics make external API calls; never delay startup.
     void runStartupDiagnostics(hasDynamicData, restartNotes).catch(err => {
@@ -103,7 +113,7 @@ async function start() {
     opsMonitorInterval = startOperationalHealthMonitor();
   }
 
-  const intervals = { telegramInterval, opsMonitorInterval, followupInterval, digestInterval, reliabilityInterval };
+  const intervals = { telegramInterval, opsMonitorInterval, followupInterval, digestInterval, reliabilityInterval, alertRetryInterval };
   process.on('SIGTERM', gracefulShutdown('SIGTERM', db, app, intervals));
   process.on('SIGINT', gracefulShutdown('SIGINT', db, app, intervals));
 }
@@ -114,6 +124,7 @@ interface ShutdownIntervals {
   followupInterval?: ReturnType<typeof setInterval>;
   digestInterval?: ReturnType<typeof setInterval>;
   reliabilityInterval?: ReturnType<typeof setInterval>;
+  alertRetryInterval?: ReturnType<typeof setInterval>;
 }
 
 function gracefulShutdown(signal: string, db: { close: () => void }, app: { close: () => Promise<void> }, intervals: ShutdownIntervals) {

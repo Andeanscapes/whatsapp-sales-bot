@@ -86,7 +86,9 @@ function replyForTurn(turns: TurnRecord[], turn?: number): string[] {
 
 function evaluateCriterion(criterion: Criterion, turns: TurnRecord[]): CriterionResult {
   const replies = replyForTurn(turns, criterion.turn);
-  const replyText = replies.join('\n');
+  // Typographic apostrophes (I’m, isn’t) match the ASCII ones patterns are written with.
+  // Same length, so length rules are unaffected; forbidden patterns get stricter, never looser.
+  const replyText = replies.join('\n').replace(/[‘’ʼ]/g, "'");
 
   if (criterion.rule === 'reply_must_match') {
     const missing = (criterion.patterns ?? []).filter(p => !new RegExp(p, 'i').test(replyText));

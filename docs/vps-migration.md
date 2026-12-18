@@ -102,6 +102,14 @@ only in the new volume.
 ## 5. Operations
 
 - Update: `cd /opt/andean-whatsapp-bot/whatsapp-sales-bot && git pull && bash scripts/docker-up.sh --no-logs`
+- New env keys are never pulled: `.env.prod` lives only on the server. Before the update
+  that ships a new key, compare it with `.env.example` and edit the server file. For the
+  LLM routing release: `OPENAI_API_KEY` (optional: only for `/llmuse` or an experiment),
+  `LLM_PRIMARY_MODEL`, `LLM_ANALYZER_MODEL`, `LLM_FOLLOWUP_MODEL`, `LLM_FALLBACK_MODEL` = `deepseek`,
+  `OPENAI_DAILY_BUDGET_USD=3.00`, `OPENAI_MONTHLY_BUDGET_USD=85.00`,
+  `DAILY_AI_BUDGET_USD=5.00`, `MONTHLY_AI_BUDGET_USD=110.00`, the `LLM_*` timeout and
+  experiment keys. DeepSeek is the default; the bot never needs an OpenAI key to run.
+  Then `/llmhealth` and `/llmstatus` in Telegram.
   (takes a local backup before restarting).
 - Logs: `docker compose -p andean-whatsapp-bot --env-file .env.prod logs --tail 200 app`.
 - Restore a backup: download the `.gz` from R2 (or `/var/backups/andean-whatsapp-bot`),

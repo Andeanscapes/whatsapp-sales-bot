@@ -14,6 +14,10 @@ import type {
   AiCacheRepository,
   AiUsageRepository,
   OwnerAlertRepository,
+  OwnerAlertOutboxRepository,
+  OwnerAlertOutboxRow,
+  OwnerAlertOutboxStatus,
+  UnalertedHandoff,
   MediaSendRepository,
   BridgeSessionRepository,
   BridgeSessionRow,
@@ -65,6 +69,13 @@ import type {
   RecurringCandidateRow,
   FollowupEventRepository,
   FollowupEventRow,
+  LlmRoutingRepository,
+  LlmOverride,
+  LlmOverrideHistoryEntry,
+  LlmExperimentAssignment,
+  LlmServedModelStats,
+  LlmAssignedModelFunnel,
+  LlmCustomerModelUsage,
 } from './types.js';
 import { inferNotBookedReason } from './types.js';
 import { env } from '../../config/env.js';
@@ -127,7 +138,7 @@ function canonicalDateColumns(dateText: string): { year: number | null; month: n
  * guaranteed to be set when that happens: both are written only from regex extraction of
  * the CUSTOMER's own words (`qualification-engine.ts`) or from an LLM structured turn,
  * and the plain-text reply path hardcodes `collected_fields` to all-null
- * (`deepseek-llm-client.ts`). A lead who entered on a transport-diagnosis entry segment,
+ * (`routed-llm-client.ts`). A lead who entered on a transport-diagnosis entry segment,
  * answered it, then asked "¿qué vale el plan?" gets a real quote while both columns stay
  * NULL — so the narrower gate silently dropped exactly the leads worth re-engaging.
  */
@@ -731,7 +742,11 @@ export class SqliteConversationRepo implements ConversationRepository {
   }
 
   setMode(phone: string, mode: ConversationMode): void {
+    const enteringHumanPending = mode === 'human_pending' && this.getMode(phone) !== 'human_pending';
     this.upsert(phone, { conversation_mode: mode });
+    if (enteringHumanPending) {
+      this.db.prepare('UPDATE conversations SET human_pending_at = ? WHERE customer_phone = ?').run(new Date().toISOString(), phone);
+    }
   }
 
   getSelectedExperienceId(phone: string): string | null {
@@ -892,9 +907,9 @@ export class SqliteMessageRepo implements MessageRepository {
     // Centralized here to avoid threading env.APP_VERSION through every caller.
     const appVersion = msg.app_version ?? (msg.direction === 'outbound' ? env.APP_VERSION : null);
     this.db.prepare(
-      `INSERT OR IGNORE INTO messages (whatsapp_message_id, customer_phone, direction, message_type, body, created_at, raw_json, app_version, media_id, sender)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(msg.whatsapp_message_id ?? null, msg.customer_phone, msg.direction, msg.message_type, msg.body ?? null, msg.created_at, msg.raw_json ?? null, appVersion, msg.media_id ?? null, msg.sender ?? null);
+      `INSERT OR IGNORE INTO messages (whatsapp_message_id, customer_phone, direction, message_type, body, created_at, raw_json, app_version, media_id, sender, llm_usage_id, reply_source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(msg.whatsapp_message_id ?? null, msg.customer_phone, msg.direction, msg.message_type, msg.body ?? null, msg.created_at, msg.raw_json ?? null, appVersion, msg.media_id ?? null, msg.sender ?? null, msg.llm_usage_id ?? null, msg.reply_source ?? null);
   }
 
   getLastOutboundBody(phone: string): string | null {
@@ -1205,10 +1220,23 @@ export class SqliteAiUsageRepo implements AiUsageRepository {
     return row.cnt;
   }
 
-  recordUsage(input: AiUsageRecordInput): void {
-    this.db.prepare(
-      'INSERT INTO ai_usage (customer_phone, model, prompt_tokens, completion_tokens, cached_tokens, estimated_cost_usd, created_at, purpose, success, error_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(input.phone, input.model, input.promptTokens, input.completionTokens, input.cachedTokens, input.estimatedCost, new Date().toISOString(), input.purpose, input.success ? 1 : 0, input.errorType ?? null);
+  recordUsage(input: AiUsageRecordInput): number {
+    const info = this.db.prepare(
+      `INSERT INTO ai_usage (
+        customer_phone, model, prompt_tokens, completion_tokens, cached_tokens, estimated_cost_usd, created_at, purpose, success, error_type,
+        provider, model_alias, served_model, turn_id, experiment_id, assigned_model, route_source, attempt_number, attempt_kind,
+        fallback_reason, latency_ms, http_status, reasoning_tokens, provider_request_id, pricing_version, prompt_fingerprint, app_version
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      input.phone, input.model, input.promptTokens, input.completionTokens, input.cachedTokens, input.estimatedCost,
+      new Date().toISOString(), input.purpose, input.success ? 1 : 0, input.errorType ?? null,
+      input.provider ?? null, input.modelAlias ?? null, input.servedModel ?? null, input.turnId ?? null,
+      input.experimentId ?? null, input.assignedModel ?? null, input.routeSource ?? null, input.attemptNumber ?? null,
+      input.attemptKind ?? null, input.fallbackReason ?? null, input.latencyMs ?? null, input.httpStatus ?? null,
+      input.reasoningTokens ?? null, input.providerRequestId ?? null, input.pricingVersion ?? null,
+      input.promptFingerprint ?? null, env.APP_VERSION,
+    );
+    return Number(info.lastInsertRowid);
   }
 
   getUsageByPurpose(phone: string, sinceIso: string, untilIso: string | null): AiUsageBreakdown {
@@ -1242,6 +1270,312 @@ export class SqliteAiUsageRepo implements AiUsageRepository {
   }
 }
 
+const LLM_OVERRIDE_KEY = 'llm_override';
+const LLM_OVERRIDE_HISTORY_KEY = 'llm_override_history';
+const LLM_OVERRIDE_HISTORY_KEEP = 20;
+const SQLITE_IN_CHUNK = 500;
+
+interface LlmAssignmentDbRow {
+  experiment_id: string;
+  customer_phone: string;
+  assigned_model: string;
+  assigned_provider: string;
+  assignment_bucket: number;
+  assignment_source: string;
+  assigned_at: string;
+  app_version: string | null;
+}
+
+function toLlmAssignment(row: LlmAssignmentDbRow): LlmExperimentAssignment {
+  return {
+    experimentId: row.experiment_id,
+    customerPhone: row.customer_phone,
+    assignedModel: row.assigned_model,
+    assignedProvider: row.assigned_provider,
+    bucket: row.assignment_bucket,
+    source: row.assignment_source,
+    assignedAt: row.assigned_at,
+    appVersion: row.app_version,
+  };
+}
+
+function percentile(sorted: number[], fraction: number): number | null {
+  if (sorted.length === 0) return null;
+  const index = Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1);
+  return sorted[Math.max(0, index)] ?? null;
+}
+
+export class SqliteLlmRoutingRepo implements LlmRoutingRepository {
+  constructor(private db: Database.Database) {}
+
+  private readConfig(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM bot_config WHERE key = ?').get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  private writeConfig(key: string, value: string): void {
+    this.db.prepare(
+      "INSERT INTO bot_config (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')"
+    ).run(key, value);
+  }
+
+  getOverride(): LlmOverride | null {
+    const raw = this.readConfig(LLM_OVERRIDE_KEY);
+    if (!raw) return null;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null) return null;
+      const record = parsed as Record<string, unknown>;
+      if (typeof record.alias !== 'string' || typeof record.actor !== 'string' || typeof record.setAt !== 'string') return null;
+      return { alias: record.alias, actor: record.actor, setAt: record.setAt };
+    } catch {
+      return null;
+    }
+  }
+
+  setOverride(alias: string | null, actor: string): void {
+    const at = new Date().toISOString();
+    const history = [...this.getOverrideHistory(LLM_OVERRIDE_HISTORY_KEEP), { alias, actor, at }].slice(-LLM_OVERRIDE_HISTORY_KEEP);
+    this.db.transaction(() => {
+      if (alias === null) this.db.prepare('DELETE FROM bot_config WHERE key = ?').run(LLM_OVERRIDE_KEY);
+      else this.writeConfig(LLM_OVERRIDE_KEY, JSON.stringify({ alias, actor, setAt: at }));
+      this.writeConfig(LLM_OVERRIDE_HISTORY_KEY, JSON.stringify(history));
+    })();
+  }
+
+  getOverrideHistory(limit: number): LlmOverrideHistoryEntry[] {
+    const raw = this.readConfig(LLM_OVERRIDE_HISTORY_KEY);
+    if (!raw) return [];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.flatMap((entry: unknown): LlmOverrideHistoryEntry[] => {
+        if (typeof entry !== 'object' || entry === null) return [];
+        const record = entry as Record<string, unknown>;
+        if (typeof record.actor !== 'string' || typeof record.at !== 'string') return [];
+        const alias = typeof record.alias === 'string' ? record.alias : null;
+        return [{ alias, actor: record.actor, at: record.at }];
+      }).slice(-limit);
+    } catch {
+      return [];
+    }
+  }
+
+  getAssignment(experimentId: string, phone: string): LlmExperimentAssignment | null {
+    const row = this.db.prepare(
+      'SELECT * FROM llm_experiment_assignments WHERE experiment_id = ? AND customer_phone = ?'
+    ).get(experimentId, phone) as LlmAssignmentDbRow | undefined;
+    return row ? toLlmAssignment(row) : null;
+  }
+
+  createAssignment(row: Omit<LlmExperimentAssignment, 'assignedAt' | 'appVersion'> & { configFingerprint: string }): LlmExperimentAssignment {
+    this.db.prepare(
+      `INSERT OR IGNORE INTO llm_experiment_assignments
+        (experiment_id, customer_phone, assigned_model, assigned_provider, assignment_bucket, assignment_source, assigned_at, app_version, config_fingerprint)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(row.experimentId, row.customerPhone, row.assignedModel, row.assignedProvider, row.bucket, row.source, new Date().toISOString(), env.APP_VERSION, row.configFingerprint);
+    const stored = this.getAssignment(row.experimentId, row.customerPhone);
+    if (!stored) throw new Error('llm_experiment_assignments insert lost');
+    return stored;
+  }
+
+  getLatestAssignment(phone: string): LlmExperimentAssignment | null {
+    const row = this.db.prepare(
+      'SELECT * FROM llm_experiment_assignments WHERE customer_phone = ? ORDER BY assigned_at DESC, id DESC LIMIT 1'
+    ).get(phone) as LlmAssignmentDbRow | undefined;
+    return row ? toLlmAssignment(row) : null;
+  }
+
+  recordExperimentSnapshot(experimentId: string, configurationJson: string, configFingerprint: string): string {
+    this.db.prepare(
+      'INSERT OR IGNORE INTO llm_experiments (experiment_id, started_at, configuration_json, config_fingerprint, app_version) VALUES (?, ?, ?, ?, ?)'
+    ).run(experimentId, new Date().toISOString(), configurationJson, configFingerprint, env.APP_VERSION);
+    const row = this.db.prepare('SELECT config_fingerprint FROM llm_experiments WHERE experiment_id = ?').get(experimentId) as { config_fingerprint: string } | undefined;
+    return row?.config_fingerprint ?? configFingerprint;
+  }
+
+  getProviderCost(provider: string, sinceIso: string): number {
+    const row = this.db.prepare(
+      'SELECT COALESCE(SUM(estimated_cost_usd), 0) as cost FROM ai_usage WHERE provider = ? AND created_at >= ?'
+    ).get(provider, sinceIso) as { cost: number };
+    return row.cost;
+  }
+
+  hasPriorReplyUsage(phone: string): boolean {
+    return !!this.db.prepare(
+      "SELECT 1 FROM ai_usage WHERE customer_phone = ? AND COALESCE(purpose, 'reply') = 'reply' LIMIT 1"
+    ).get(phone);
+  }
+
+  getServedModelStats(sinceIso: string, untilIso: string | null, excludedPhones: string[] = []): LlmServedModelStats[] {
+    const window = 'created_at >= ? AND (? IS NULL OR created_at < ?) AND customer_phone NOT IN (SELECT value FROM json_each(?))';
+    const params = [sinceIso, untilIso, untilIso, JSON.stringify(excludedPhones)];
+    const rows = this.db.prepare(
+      `SELECT COALESCE(provider, 'legacy') AS provider, model, COALESCE(purpose, 'reply') AS purpose,
+              COUNT(*) AS calls,
+              SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) AS successes,
+              SUM(CASE WHEN success = 1 THEN 0 ELSE 1 END) AS failures,
+              SUM(CASE WHEN attempt_kind = 'fallback' THEN 1 ELSE 0 END) AS fallback_attempts,
+              COUNT(DISTINCT customer_phone) AS customers,
+              COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+              COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+              COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+              COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd
+       FROM ai_usage WHERE ${window}
+       GROUP BY 1, 2, 3 ORDER BY cost_usd DESC`
+    ).all(...params) as Array<{
+      provider: string; model: string; purpose: string; calls: number; successes: number; failures: number;
+      fallback_attempts: number; customers: number; prompt_tokens: number; cached_tokens: number;
+      completion_tokens: number; cost_usd: number;
+    }>;
+    const latencies = this.db.prepare(
+      `SELECT COALESCE(provider, 'legacy') AS provider, model, COALESCE(purpose, 'reply') AS purpose, latency_ms
+       FROM ai_usage WHERE ${window} AND latency_ms IS NOT NULL AND success = 1`
+    ).all(...params) as Array<{ provider: string; model: string; purpose: string; latency_ms: number }>;
+    const delivered = this.db.prepare(
+      `SELECT COALESCE(u.provider, 'legacy') AS provider, u.model AS model, COALESCE(u.purpose, 'reply') AS purpose, COUNT(*) AS n
+       FROM messages m JOIN ai_usage u ON u.id = m.llm_usage_id
+       WHERE m.direction = 'outbound' AND m.created_at >= ? AND (? IS NULL OR m.created_at < ?)
+         AND m.customer_phone NOT IN (SELECT value FROM json_each(?))
+       GROUP BY 1, 2, 3`
+    ).all(...params) as Array<{ provider: string; model: string; purpose: string; n: number }>;
+
+    const key = (provider: string, model: string, purpose: string): string => `${provider}|${model}|${purpose}`;
+    const latencyByKey = new Map<string, number[]>();
+    for (const row of latencies) {
+      const k = key(row.provider, row.model, row.purpose);
+      const list = latencyByKey.get(k) ?? [];
+      list.push(row.latency_ms);
+      latencyByKey.set(k, list);
+    }
+    const deliveredByKey = new Map(delivered.map(row => [key(row.provider, row.model, row.purpose), row.n]));
+    return rows.map(row => {
+      const list = (latencyByKey.get(key(row.provider, row.model, row.purpose)) ?? []).sort((a, b) => a - b);
+      const avg = list.length > 0 ? Math.round(list.reduce((sum, value) => sum + value, 0) / list.length) : null;
+      return {
+        provider: row.provider,
+        model: row.model,
+        purpose: row.purpose,
+        calls: row.calls,
+        successes: row.successes,
+        failures: row.failures,
+        fallbackAttempts: row.fallback_attempts,
+        customers: row.customers,
+        promptTokens: row.prompt_tokens,
+        cachedTokens: row.cached_tokens,
+        completionTokens: row.completion_tokens,
+        costUsd: row.cost_usd,
+        avgLatencyMs: avg,
+        p95LatencyMs: percentile(list, 0.95),
+        deliveredReplies: deliveredByKey.get(key(row.provider, row.model, row.purpose)) ?? 0,
+      };
+    });
+  }
+
+  getAssignedModelFunnel(experimentId: string, sinceIso = '', untilIso: string | null = null, excludedPhones: string[] = []): LlmAssignedModelFunnel[] {
+    const milestone = (column: string): string =>
+      `SUM(CASE WHEN julianday(a.${column}) >= julianday(a.assigned_at) AND julianday(a.${column}) < julianday(a.ends_at) THEN 1 ELSE 0 END)`;
+    const rows = this.db.prepare(
+      `WITH cohort AS MATERIALIZED (
+         SELECT a.*, MIN(COALESCE(@until, '9999-12-31'),
+           COALESCE((SELECT MIN(b.assigned_at) FROM llm_experiment_assignments b
+             WHERE b.customer_phone = a.customer_phone AND b.id > a.id), '9999-12-31'),
+           COALESCE((SELECT MIN(u.created_at) FROM ai_usage u WHERE u.customer_phone = a.customer_phone
+             AND u.created_at > a.assigned_at AND u.purpose = 'reply' AND u.experiment_id IS NOT a.experiment_id), '9999-12-31')
+         ) AS ends_at
+         FROM llm_experiment_assignments a
+         WHERE a.experiment_id = @experiment AND a.assigned_at >= @since AND (@until IS NULL OR a.assigned_at < @until)
+           AND a.customer_phone NOT IN (SELECT value FROM json_each(@excluded))
+       ), deliveries AS (
+         SELECT a.id, MIN(m.id) AS first_reply, SUM(CASE WHEN u.model_alias <> a.assigned_model THEN 1 ELSE 0 END) AS other_turns
+         FROM cohort a JOIN ai_usage u ON u.customer_phone = a.customer_phone AND u.experiment_id = a.experiment_id
+         JOIN messages m ON m.llm_usage_id = u.id AND m.customer_phone = a.customer_phone
+         WHERE u.purpose = 'reply' AND m.direction = 'outbound' AND m.created_at >= a.assigned_at AND m.created_at < a.ends_at
+         GROUP BY a.id
+       )
+       SELECT a.assigned_model AS assigned_model,
+              COUNT(*) AS customers,
+              SUM(EXISTS(SELECT 1 FROM messages m WHERE m.customer_phone = a.customer_phone AND m.direction = 'inbound'
+                AND m.id > d.first_reply AND m.created_at >= a.assigned_at AND m.created_at < a.ends_at)) AS continued,
+              ${milestone('group_known_at')} AS group_known,
+              ${milestone('plan_selected_at')} AS plan_selected,
+              ${milestone('quoted_at')} AS price_given,
+              ${milestone('handoff_at')} AS handed_off,
+              ${milestone('booked_at')} AS booked,
+              ${milestone('opted_out_at')} AS opted_out,
+              COALESCE(SUM(d.other_turns), 0) AS other_model_turns,
+              COALESCE(SUM((SELECT SUM(u.estimated_cost_usd) FROM ai_usage u WHERE u.customer_phone = a.customer_phone
+                AND u.experiment_id = a.experiment_id AND u.purpose = 'reply'
+                AND u.created_at >= a.assigned_at AND u.created_at < a.ends_at)), 0) AS cost_usd
+       FROM cohort a LEFT JOIN deliveries d ON d.id = a.id
+       GROUP BY a.assigned_model
+       ORDER BY a.assigned_model`
+    ).all({ experiment: experimentId, since: sinceIso, until: untilIso, excluded: JSON.stringify(excludedPhones) }) as Array<{
+      assigned_model: string; customers: number; continued: number; group_known: number; plan_selected: number;
+      price_given: number; handed_off: number; booked: number; opted_out: number; other_model_turns: number; cost_usd: number;
+    }>;
+    return rows.map(row => ({
+      assignedModel: row.assigned_model,
+      customers: row.customers,
+      continued: row.continued,
+      groupKnown: row.group_known,
+      planSelected: row.plan_selected,
+      priceGiven: row.price_given,
+      handedOff: row.handed_off,
+      booked: row.booked,
+      optedOut: row.opted_out,
+      servedByOtherModelTurns: row.other_model_turns,
+      costUsd: row.cost_usd,
+    }));
+  }
+
+  getCustomerModelUsage(phone: string): LlmCustomerModelUsage[] {
+    const rows = this.db.prepare(
+      `SELECT COALESCE(u.provider, 'legacy') AS provider, u.model AS model, COALESCE(u.purpose, 'reply') AS purpose,
+              COUNT(*) AS calls,
+              SUM(CASE WHEN u.success = 1 THEN 0 ELSE 1 END) AS failures,
+              SUM(CASE WHEN u.attempt_kind = 'fallback' THEN 1 ELSE 0 END) AS fallback_attempts,
+              COALESCE(SUM(u.estimated_cost_usd), 0) AS cost_usd,
+              (SELECT COUNT(*) FROM messages m JOIN ai_usage d ON d.id = m.llm_usage_id
+                 WHERE m.customer_phone = ? AND m.direction = 'outbound' AND COALESCE(d.provider, 'legacy') = COALESCE(u.provider, 'legacy')
+                   AND d.model = u.model AND COALESCE(d.purpose, 'reply') = COALESCE(u.purpose, 'reply')) AS delivered,
+              MIN(u.created_at) AS first_at, MAX(u.created_at) AS last_at
+       FROM ai_usage u WHERE u.customer_phone = ?
+       GROUP BY 1, 2, 3 ORDER BY first_at`
+    ).all(phone, phone) as Array<{
+      provider: string; model: string; purpose: string; calls: number; failures: number; fallback_attempts: number;
+      cost_usd: number; delivered: number; first_at: string; last_at: string;
+    }>;
+    return rows.map(row => ({
+      provider: row.provider,
+      model: row.model,
+      purpose: row.purpose,
+      calls: row.calls,
+      failures: row.failures,
+      fallbackAttempts: row.fallback_attempts,
+      costUsd: row.cost_usd,
+      deliveredReplies: row.delivered,
+      firstAt: row.first_at,
+      lastAt: row.last_at,
+    }));
+  }
+
+  getReplyModelsByMessageIds(messageIds: number[]): Map<number, { provider: string; model: string; alias: string | null }> {
+    const result = new Map<number, { provider: string; model: string; alias: string | null }>();
+    for (let start = 0; start < messageIds.length; start += SQLITE_IN_CHUNK) {
+      const chunk = messageIds.slice(start, start + SQLITE_IN_CHUNK);
+      if (chunk.length === 0) continue;
+      const rows = this.db.prepare(
+        `SELECT m.id AS id, COALESCE(u.provider, 'legacy') AS provider, u.model AS model, u.model_alias AS alias
+         FROM messages m JOIN ai_usage u ON u.id = m.llm_usage_id
+         WHERE m.id IN (${chunk.map(() => '?').join(',')})`
+      ).all(...chunk) as Array<{ id: number; provider: string; model: string; alias: string | null }>;
+      for (const row of rows) result.set(row.id, { provider: row.provider, model: row.model, alias: row.alias });
+    }
+    return result;
+  }
+}
+
 export class SqliteOwnerAlertRepo implements OwnerAlertRepository {
   constructor(private db: Database.Database) {}
 
@@ -1262,6 +1596,126 @@ export class SqliteOwnerAlertRepo implements OwnerAlertRepository {
     this.db.prepare(
       'INSERT INTO owner_alerts (customer_phone, channel, score, alert_type, sent_at, body) VALUES (?, ?, ?, ?, ?, ?)'
     ).run(phone, channel, score, alertType, new Date().toISOString(), body);
+  }
+}
+
+interface OwnerAlertOutboxDbRow {
+  id: number;
+  customer_phone: string;
+  alert_type: string;
+  score: number;
+  body: string;
+  status: OwnerAlertOutboxStatus;
+  attempts: number;
+  next_attempt_at: string;
+  last_error: string | null;
+  created_at: string;
+}
+
+function toOutboxRow(row: OwnerAlertOutboxDbRow): OwnerAlertOutboxRow {
+  return {
+    id: row.id,
+    customerPhone: row.customer_phone,
+    alertType: row.alert_type,
+    score: row.score,
+    body: row.body,
+    status: row.status,
+    attempts: row.attempts,
+    nextAttemptAt: row.next_attempt_at,
+    lastError: row.last_error,
+    createdAt: row.created_at,
+  };
+}
+
+export class SqliteOwnerAlertOutboxRepo implements OwnerAlertOutboxRepository {
+  constructor(private db: Database.Database) {}
+
+  enqueue(input: { phone: string; alertType: string; score: number; body: string; error: string | null; nextAttemptAt: string }): number {
+    return this.db.transaction(() => {
+      const now = new Date().toISOString();
+      const open = this.db.prepare(
+        "SELECT id FROM owner_alert_outbox WHERE customer_phone = ? AND alert_type = ? AND status IN ('pending', 'sending') ORDER BY id DESC LIMIT 1"
+      ).get(input.phone, input.alertType) as { id: number } | undefined;
+      if (open) {
+        this.db.prepare(
+          'UPDATE owner_alert_outbox SET score = ?, body = ?, last_error = ?, updated_at = ? WHERE id = ?'
+        ).run(input.score, input.body, input.error, now, open.id);
+        return open.id;
+      }
+      return Number(this.db.prepare(
+        `INSERT INTO owner_alert_outbox (customer_phone, alert_type, score, body, status, attempts, next_attempt_at, last_error, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)`
+      ).run(input.phone, input.alertType, input.score, input.body, input.nextAttemptAt, input.error, now, now).lastInsertRowid);
+    })();
+  }
+
+  listDue(nowIso: string, staleSendingBeforeIso: string, limit: number): OwnerAlertOutboxRow[] {
+    const rows = this.db.prepare(
+      `SELECT * FROM owner_alert_outbox
+       WHERE (status = 'pending' AND next_attempt_at <= ?) OR (status = 'sending' AND updated_at < ?)
+       ORDER BY created_at ASC, id ASC LIMIT ?`
+    ).all(nowIso, staleSendingBeforeIso, limit) as OwnerAlertOutboxDbRow[];
+    return rows.map(toOutboxRow);
+  }
+
+  claim(id: number, nowIso: string, staleSendingBeforeIso: string): boolean {
+    return this.db.prepare(
+      `UPDATE owner_alert_outbox SET status = 'sending', attempts = attempts + 1, updated_at = ?
+       WHERE id = ? AND ((status = 'pending' AND next_attempt_at <= ?) OR (status = 'sending' AND updated_at < ?))`
+    ).run(nowIso, id, nowIso, staleSendingBeforeIso).changes === 1;
+  }
+
+  markDelivered(id: number): void {
+    this.setStatus(id, 'delivered', null);
+  }
+
+  markSuperseded(id: number, reason: string): void {
+    this.setStatus(id, 'superseded', reason);
+  }
+
+  markAbandoned(id: number, error: string): void {
+    this.setStatus(id, 'abandoned', error);
+  }
+
+  reschedule(id: number, nextAttemptAt: string, error: string): void {
+    this.db.prepare(
+      "UPDATE owner_alert_outbox SET status = 'pending', next_attempt_at = ?, last_error = ?, updated_at = ? WHERE id = ?"
+    ).run(nextAttemptAt, error.slice(0, 300), new Date().toISOString(), id);
+  }
+
+  private setStatus(id: number, status: OwnerAlertOutboxStatus, note: string | null): void {
+    this.db.prepare(
+      'UPDATE owner_alert_outbox SET status = ?, last_error = COALESCE(?, last_error), updated_at = ? WHERE id = ?'
+    ).run(status, note?.slice(0, 300) ?? null, new Date().toISOString(), id);
+  }
+
+  listUnalertedHandoffs(sinceIso: string, enteredBeforeIso: string, alertLookbackMs: number, limit: number): UnalertedHandoff[] {
+    // An alert sent shortly BEFORE the handoff (reservation cooldown) already told the team.
+    const lookbackSeconds = Math.round(alertLookbackMs / 1000);
+    const rows = this.db.prepare(
+      `SELECT c.customer_phone, COALESCE(c.lead_score, 0) AS score, c.human_pending_at
+       FROM conversations c
+       WHERE c.conversation_mode = 'human_pending'
+         AND c.human_pending_at >= ? AND c.human_pending_at < ?
+         AND c.opt_out_at IS NULL AND c.converted_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM bridge_sessions b WHERE b.customer_phone = c.customer_phone)
+         AND NOT EXISTS (SELECT 1 FROM owner_alerts a WHERE a.customer_phone = c.customer_phone
+           AND julianday(a.sent_at) >= julianday(c.human_pending_at) - (? / 86400.0))
+         AND NOT EXISTS (SELECT 1 FROM owner_alert_outbox o WHERE o.customer_phone = c.customer_phone
+           AND o.created_at >= c.human_pending_at)
+       ORDER BY c.human_pending_at ASC LIMIT ?`
+    ).all(sinceIso, enteredBeforeIso, lookbackSeconds, limit) as Array<{ customer_phone: string; score: number; human_pending_at: string }>;
+    return rows.map(row => ({ customerPhone: row.customer_phone, score: row.score, humanPendingAt: row.human_pending_at }));
+  }
+
+  countOpen(): { pending: number; abandonedLast24h: number } {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const row = this.db.prepare(
+      `SELECT SUM(CASE WHEN status IN ('pending', 'sending') THEN 1 ELSE 0 END) AS pending,
+              SUM(CASE WHEN status = 'abandoned' AND updated_at >= ? THEN 1 ELSE 0 END) AS abandoned
+       FROM owner_alert_outbox`
+    ).get(since) as { pending: number | null; abandoned: number | null };
+    return { pending: row.pending ?? 0, abandonedLast24h: row.abandoned ?? 0 };
   }
 }
 
@@ -1853,6 +2307,8 @@ export class SqliteCustomerDataRepo implements CustomerDataRepository {
       const identityAliases = this.db.prepare('DELETE FROM customer_identity_aliases WHERE bsuid = ? OR phone = ?').run(customerPhone, customerPhone).changes;
       const quarantinedItems = this.db.prepare('DELETE FROM webhook_quarantine WHERE sender = ?').run(customerPhone).changes;
       const metaConversionEvents = this.db.prepare('DELETE FROM meta_conversion_events WHERE customer_phone = ?').run(customerPhone).changes;
+      const llmExperimentAssignments = this.db.prepare('DELETE FROM llm_experiment_assignments WHERE customer_phone = ?').run(customerPhone).changes;
+      const ownerAlertOutbox = this.db.prepare('DELETE FROM owner_alert_outbox WHERE customer_phone = ?').run(customerPhone).changes;
 
       return {
         conversations,
@@ -1872,6 +2328,8 @@ export class SqliteCustomerDataRepo implements CustomerDataRepository {
         identityAliases,
         quarantinedItems,
         metaConversionEvents,
+        llmExperimentAssignments,
+        ownerAlertOutbox,
       };
     })(phone);
   }
@@ -1923,6 +2381,20 @@ interface TranscriptMessageRow {
   created_at: string;
   app_version: string | null;
   sender: string | null;
+}
+
+interface DayMessageLlmColumns {
+  reply_source: 'llm' | 'fixed' | null;
+  llm_provider: string | null;
+  llm_model: string | null;
+  llm_served_model: string | null;
+  llm_purpose: string | null;
+  llm_alias: string | null;
+  llm_assigned_model: string | null;
+  llm_experiment_id: string | null;
+  llm_turn_id: string | null;
+  llm_attempt_kind: string | null;
+  llm_latency_ms: number | null;
 }
 
 interface TranscriptUsageRow {
@@ -2104,13 +2576,43 @@ export class SqliteTranscriptRepo implements TranscriptRepository {
     `).all({ since: sinceIso, until: untilIso, excludedJson: JSON.stringify(excludedPhones) }) as ActiveConvRow[];
 
     const messagesStmt = this.db.prepare(`
-      SELECT direction, message_type, body, created_at, app_version, sender
-      FROM messages
-      WHERE customer_phone = ?
-        AND created_at >= ?
-        AND (? IS NULL OR created_at < ?)
-      ORDER BY created_at ASC, id ASC
+      SELECT m.direction, m.message_type, m.body, m.created_at, m.app_version, m.sender, m.reply_source,
+             u.provider AS llm_provider, u.model AS llm_model, u.model_alias AS llm_alias,
+             u.served_model AS llm_served_model, u.purpose AS llm_purpose,
+             u.assigned_model AS llm_assigned_model, u.experiment_id AS llm_experiment_id,
+             u.turn_id AS llm_turn_id, u.attempt_kind AS llm_attempt_kind, u.latency_ms AS llm_latency_ms
+      FROM messages m
+      LEFT JOIN ai_usage u ON u.id = m.llm_usage_id
+      WHERE m.customer_phone = ?
+        AND m.created_at >= ?
+        AND (? IS NULL OR m.created_at < ?)
+      ORDER BY m.created_at ASC, m.id ASC
     `);
+    const llmRepo = new SqliteLlmRoutingRepo(this.db);
+    const reportParams = { since: sinceIso, until: untilIso, excluded: JSON.stringify(excludedPhones) };
+    const assignmentRows = this.db.prepare(`
+      SELECT * FROM llm_experiment_assignments
+      WHERE assigned_at >= @since AND (@until IS NULL OR assigned_at < @until)
+        AND customer_phone NOT IN (SELECT value FROM json_each(@excluded))
+      ORDER BY assigned_at, id
+    `).all(reportParams) as LlmAssignmentDbRow[];
+    const assignments = new Map(assignmentRows.map(row => [row.customer_phone, toLlmAssignment(row)]));
+    const usageRows = this.db.prepare(`
+      SELECT customer_phone, COALESCE(provider, 'legacy') AS provider, model, COALESCE(purpose, 'reply') AS purpose,
+             COUNT(*) AS calls,
+             SUM(CASE WHEN success = 1 THEN 0 ELSE 1 END) AS failures,
+             SUM(CASE WHEN attempt_kind = 'fallback' THEN 1 ELSE 0 END) AS fallback_attempts,
+             COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
+             MIN(created_at) AS first_at, MAX(created_at) AS last_at
+      FROM ai_usage
+      WHERE created_at >= @since AND (@until IS NULL OR created_at < @until)
+        AND customer_phone NOT IN (SELECT value FROM json_each(@excluded))
+      GROUP BY 1, 2, 3, 4 ORDER BY first_at
+    `).all(reportParams) as Array<{
+      customer_phone: string; provider: string; model: string; purpose: string; calls: number; failures: number;
+      fallback_attempts: number; cost_usd: number; first_at: string; last_at: string;
+    }>;
+    const usageByPhone = Map.groupBy(usageRows, row => row.customer_phone);
     let totalMessages = 0;
     let totalInbound = 0;
     let totalOutbound = 0;
@@ -2144,7 +2646,7 @@ export class SqliteTranscriptRepo implements TranscriptRepository {
 
       const msgRows = messagesStmt.all(
         conv.customer_phone, sinceIso, untilIso, untilIso,
-      ) as TranscriptMessageRow[];
+      ) as Array<TranscriptMessageRow & DayMessageLlmColumns>;
 
       // Close metrics: a deposit request names the deposit and a booking step (cupo,
       // reserva, validar) in the same message, so "el anticipo es 25%" alone does not count.
@@ -2163,6 +2665,34 @@ export class SqliteTranscriptRepo implements TranscriptRepository {
         type: m.message_type,
         text: m.body ?? '',
         appVersion: m.app_version ?? null,
+        ...(m.reply_source ? { replySource: m.reply_source } : {}),
+        ...(m.llm_model ? {
+          llm: {
+            provider: m.llm_provider ?? 'legacy',
+            model: m.llm_model,
+            servedModel: m.llm_served_model,
+            purpose: m.llm_purpose ?? 'reply',
+            alias: m.llm_alias,
+            assignedModel: m.llm_assigned_model,
+            experimentId: m.llm_experiment_id,
+            turnId: m.llm_turn_id,
+            attemptKind: m.llm_attempt_kind,
+            latencyMs: m.llm_latency_ms,
+          },
+        } : {}),
+      }));
+      const usageByModel = (usageByPhone.get(conv.customer_phone) ?? []).map(row => ({
+        provider: row.provider,
+        model: row.model,
+        purpose: row.purpose,
+        calls: row.calls,
+        failures: row.failures,
+        fallbackAttempts: row.fallback_attempts,
+        costUsd: Math.round(row.cost_usd * 1_000_000) / 1_000_000,
+        deliveredReplies: messages.filter(message => message.llm?.model === row.model
+          && message.llm.provider === row.provider && message.llm.purpose === row.purpose).length,
+        firstAt: row.first_at,
+        lastAt: row.last_at,
       }));
 
       totalMessages += conv.message_count;
@@ -2199,6 +2729,8 @@ export class SqliteTranscriptRepo implements TranscriptRepository {
         aiCompletionTokens: conv.ai_completion_tokens,
         aiCalls: conv.ai_calls,
         aiUsageBreakdown: this.computeBreakdownForPhone(conv.customer_phone, sinceIso, untilIso),
+        llmUsageByModel: usageByModel,
+        llmAssignment: assignments.get(conv.customer_phone) ?? null,
         followUps,
         operatorMessages,
         bookedAt: conv.converted_at,
@@ -2223,6 +2755,19 @@ export class SqliteTranscriptRepo implements TranscriptRepository {
         bridgeConversations,
         botDepositConversations,
         botDepositWithoutBridge,
+        llmUsageByModel: llmRepo.getServedModelStats(sinceIso, untilIso, excludedPhones),
+        llmExperiments: (this.db.prepare(`SELECT experiment_id, started_at, configuration_json FROM llm_experiments
+          WHERE (@until IS NULL OR started_at < @until) AND (started_at >= @since OR experiment_id IN (
+            SELECT experiment_id FROM llm_experiment_assignments WHERE assigned_at >= @since AND (@until IS NULL OR assigned_at < @until)
+              AND customer_phone NOT IN (SELECT value FROM json_each(@excluded))
+          )) ORDER BY started_at`).all(reportParams) as Array<{
+          experiment_id: string; started_at: string; configuration_json: string;
+        }>).map(row => ({
+          experimentId: row.experiment_id,
+          startedAt: row.started_at,
+          configurationJson: row.configuration_json,
+          arms: llmRepo.getAssignedModelFunnel(row.experiment_id, sinceIso, untilIso, excludedPhones),
+        })),
       },
       conversations,
     };

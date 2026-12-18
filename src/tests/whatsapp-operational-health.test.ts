@@ -30,6 +30,36 @@ const originalAiEnabled = env.AI_ENABLED;
 const originalPublicBaseUrl = env.PUBLIC_BASE_URL;
 const originalDynamicSkillUrl = env.DYNAMIC_SKILL_URL;
 
+it('reports a compatible provider outage at startup only once, then its recovery', async () => {
+  const original = { LLM_REGISTRY: env.LLM_REGISTRY, LLM_PRIMARY_MODEL: env.LLM_PRIMARY_MODEL };
+  try {
+    const { envSchema } = await import('../config/env.js');
+    const parsed = envSchema.parse({
+      ...process.env, LLM_CUSTOM_PROVIDER: 'ollama', LLM_CUSTOM_MODEL: 'local',
+      LLM_CUSTOM_CONTEXT_WINDOW_TOKENS: '65536', LLM_CUSTOM_BASE_URL: '', LLM_PRIMARY_MODEL: 'custom',
+    });
+    env.LLM_REGISTRY = parsed.LLM_REGISTRY;
+    env.LLM_PRIMARY_MODEL = parsed.LLM_PRIMARY_MODEL;
+    env.DYNAMIC_SKILL_URL = '';
+    let status = 503;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async url =>
+      new Response('{"ok":true}', { status: String(url).includes('localhost:11434') ? status : 200 }));
+    await sendStartupStatus({
+      whatsapp: { phoneLookupOk: true, wabaLookupOk: true, configuredPhoneFound: true },
+      dynamicDataAvailable: true,
+    });
+    expect(mockSendTelegram.mock.calls[0]?.[1]).toContain('Bot iniciado con alertas');
+    expect(mockSendTelegram.mock.calls[0]?.[1]).toContain('custom: ERROR');
+    await runPeriodicOperationalChecks();
+    expect(mockSendTelegram).toHaveBeenCalledTimes(1);
+    status = 200;
+    await runPeriodicOperationalChecks();
+    expect(mockSendTelegram.mock.calls[1]?.[1]).toContain('custom: RECUPERADO');
+  } finally {
+    Object.assign(env, original);
+  }
+});
+
 async function flushOps(expectedCalls = 1): Promise<void> {
   await vi.waitFor(() => {
     expect(mockSendTelegram).toHaveBeenCalledTimes(expectedCalls);

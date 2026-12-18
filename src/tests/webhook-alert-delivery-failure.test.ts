@@ -149,7 +149,7 @@ describe('webhook owner-alert delivery failure', () => {
     expect(logSystemErrorMock).toHaveBeenCalledWith(
       'alert_send',
       'critical',
-      expect.objectContaining({ message: 'Owner alert produced no delivered channel' }),
+      expect.objectContaining({ message: 'Owner alert not delivered; queued for retry every minute' }),
       expect.objectContaining({
         phone,
         alertType: 'reservation_handoff',

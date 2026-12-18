@@ -2,6 +2,7 @@ import type { Repositories } from '../db/repositories/index.js';
 import { logger } from '../config/logger.js';
 import { logSystemError } from './error-logger.js';
 import { reportUnansweredInbound } from './whatsapp-operational-health.js';
+import { recoverUnalertedHandoffs, retryQueuedAlerts } from './alert-service.js';
 
 /** How long an inbound may wait before it counts as unanswered. */
 export const UNANSWERED_GRACE_MS = 10 * 60 * 1000;
@@ -56,6 +57,35 @@ export function startReliabilityMonitor(repos: Repositories): ReturnType<typeof 
       logSystemError('watchdog', 'warning', err);
     });
   }, WATCHDOG_EVERY_MS);
+}
+
+const ALERT_RETRY_TICK_MS = 30_000;
+let alertTickRunning = false;
+
+/**
+ * One pass of the alert safety loop: queued alerts, then human_pending leads the team
+ * never heard about. A tick never overlaps the previous one, and never rejects.
+ */
+export async function runAlertRetryTick(repos: Repositories): Promise<void> {
+  if (alertTickRunning) return;
+  alertTickRunning = true;
+  try {
+    await retryQueuedAlerts(repos);
+    await recoverUnalertedHandoffs(repos);
+  } catch (err) {
+    logSystemError('alert_retry', 'warning', err);
+  } finally {
+    alertTickRunning = false;
+  }
+}
+
+/** Every 30s, plus once at boot (alerts left queued by the previous process). */
+export function startAlertRetryLoop(repos: Repositories): ReturnType<typeof setInterval> {
+  logger.info({ everyMs: ALERT_RETRY_TICK_MS }, '[ALERT_OUTBOX] retry loop started');
+  void runAlertRetryTick(repos);
+  return setInterval(() => {
+    void runAlertRetryTick(repos);
+  }, ALERT_RETRY_TICK_MS);
 }
 
 /**

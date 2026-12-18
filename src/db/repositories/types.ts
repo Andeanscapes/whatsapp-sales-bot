@@ -17,6 +17,10 @@ export interface StoredMessage {
   media_id?: string;
   /** 'operator' for messages sent by the team through the bridge; absent = bot. */
   sender?: 'operator';
+  /** `ai_usage.id` of the generation this outbound reply is, when it came from an LLM. */
+  llm_usage_id?: number | null;
+  /** 'llm' = model text; 'fixed' = engine copy (fallback, opt-out, handed-off). Absent before attribution. */
+  reply_source?: 'llm' | 'fixed' | null;
 }
 
 export interface RecentMessage {
@@ -581,6 +585,115 @@ export interface AiUsageRecordInput {
   purpose: AiUsagePurpose;
   success: boolean;
   errorType?: string | null;
+  /** Multi-provider attribution. Optional so pre-router callers keep compiling. */
+  provider?: string | null;
+  modelAlias?: string | null;
+  servedModel?: string | null;
+  turnId?: string | null;
+  experimentId?: string | null;
+  assignedModel?: string | null;
+  routeSource?: string | null;
+  attemptNumber?: number | null;
+  attemptKind?: string | null;
+  fallbackReason?: string | null;
+  latencyMs?: number | null;
+  httpStatus?: number | null;
+  reasoningTokens?: number | null;
+  providerRequestId?: string | null;
+  pricingVersion?: string | null;
+  promptFingerprint?: string | null;
+}
+
+export interface LlmOverride {
+  alias: string;
+  actor: string;
+  setAt: string;
+}
+
+export interface LlmOverrideHistoryEntry {
+  alias: string | null;
+  actor: string;
+  at: string;
+}
+
+export interface LlmExperimentAssignment {
+  experimentId: string;
+  customerPhone: string;
+  assignedModel: string;
+  assignedProvider: string;
+  bucket: number;
+  source: string;
+  assignedAt: string;
+  appVersion: string | null;
+}
+
+/** Technical view: the model that actually ran each provider attempt. */
+export interface LlmServedModelStats {
+  provider: string;
+  model: string;
+  purpose: string;
+  calls: number;
+  successes: number;
+  failures: number;
+  fallbackAttempts: number;
+  customers: number;
+  promptTokens: number;
+  cachedTokens: number;
+  completionTokens: number;
+  costUsd: number;
+  avgLatencyMs: number | null;
+  p95LatencyMs: number | null;
+  deliveredReplies: number;
+}
+
+/** Experiment view: customers grouped by the arm they were assigned. */
+export interface LlmAssignedModelFunnel {
+  assignedModel: string;
+  customers: number;
+  continued: number;
+  groupKnown: number;
+  planSelected: number;
+  priceGiven: number;
+  handedOff: number;
+  booked: number;
+  optedOut: number;
+  servedByOtherModelTurns: number;
+  costUsd: number;
+}
+
+export interface LlmCustomerModelUsage {
+  provider: string;
+  model: string;
+  purpose: string;
+  calls: number;
+  failures: number;
+  fallbackAttempts: number;
+  costUsd: number;
+  deliveredReplies: number;
+  firstAt: string;
+  lastAt: string;
+}
+
+export interface LlmRoutingRepository {
+  getOverride(): LlmOverride | null;
+  /** null clears the override. Appends to a bounded history in `bot_config`. */
+  setOverride(alias: string | null, actor: string): void;
+  getOverrideHistory(limit: number): LlmOverrideHistoryEntry[];
+  getAssignment(experimentId: string, phone: string): LlmExperimentAssignment | null;
+  /** Insert-or-keep: a concurrent first turn can never re-roll the arm. Returns the stored row. */
+  createAssignment(row: Omit<LlmExperimentAssignment, 'assignedAt' | 'appVersion'> & { configFingerprint: string }): LlmExperimentAssignment;
+  getLatestAssignment(phone: string): LlmExperimentAssignment | null;
+  /** Stores the first snapshot of an experiment; returns the stored fingerprint. */
+  recordExperimentSnapshot(experimentId: string, configurationJson: string, configFingerprint: string): string;
+  /** Estimated spend on one provider since the given ISO time. */
+  getProviderCost(provider: string, sinceIso: string): number;
+  /** True when this customer already received an AI reply attempt (experiment eligibility). */
+  hasPriorReplyUsage(phone: string): boolean;
+  getServedModelStats(sinceIso: string, untilIso: string | null, excludedPhones?: string[]): LlmServedModelStats[];
+  getAssignedModelFunnel(experimentId: string, sinceIso?: string, untilIso?: string | null, excludedPhones?: string[]): LlmAssignedModelFunnel[];
+  getCustomerModelUsage(phone: string): LlmCustomerModelUsage[];
+  /** Delivered reply attribution for a set of outbound rows (by `messages.id`). */
+  getReplyModelsByMessageIds(messageIds: number[]): Map<number, { provider: string; model: string; alias: string | null }>;
 }
 
 export interface TokenBreakdown {
@@ -607,7 +720,8 @@ export interface AiUsageRepository {
   /** Reply calls only: analyzer and follow-up calls must not exhaust a live lead's turn budget. */
   countCustomerDailyReplies(phone: string, todayStart: string): number;
   countGlobalDaily(todayStart: string): number;
-  recordUsage(input: AiUsageRecordInput): void;
+  /** Returns the inserted row id, so a delivered reply can point at its generation. */
+  recordUsage(input: AiUsageRecordInput): number;
   getUsageByPurpose(phone: string, sinceIso: string, untilIso: string | null): AiUsageBreakdown;
   getGlobalUsageByPurpose(sinceIso: string, untilIso: string | null): AiUsageBreakdown;
 }
@@ -616,6 +730,42 @@ export interface OwnerAlertRepository {
   wasAlertedToday(phone: string, alertType: string): boolean;
   wasAlertedSince(phone: string, alertType: string, sinceIso: string): boolean;
   insert(phone: string, channel: string, score: number, alertType: string, body: string): void;
+}
+
+export type OwnerAlertOutboxStatus = 'pending' | 'sending' | 'delivered' | 'superseded' | 'abandoned';
+
+export interface OwnerAlertOutboxRow {
+  id: number;
+  customerPhone: string;
+  alertType: string;
+  score: number;
+  body: string;
+  status: OwnerAlertOutboxStatus;
+  attempts: number;
+  nextAttemptAt: string;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface UnalertedHandoff {
+  customerPhone: string;
+  score: number;
+  humanPendingAt: string;
+}
+
+export interface OwnerAlertOutboxRepository {
+  /** Queues an undelivered alert; refreshes an open row of the same phone and type instead of duplicating it. */
+  enqueue(input: { phone: string; alertType: string; score: number; body: string; error: string | null; nextAttemptAt: string }): number;
+  listDue(nowIso: string, staleSendingBeforeIso: string, limit: number): OwnerAlertOutboxRow[];
+  /** Atomic claim: only one worker may send a row. */
+  claim(id: number, nowIso: string, staleSendingBeforeIso: string): boolean;
+  markDelivered(id: number): void;
+  markSuperseded(id: number, reason: string): void;
+  reschedule(id: number, nextAttemptAt: string, error: string): void;
+  markAbandoned(id: number, error: string): void;
+  /** human_pending leads since `sinceIso` with no alert sent or queued since entering it. */
+  listUnalertedHandoffs(sinceIso: string, enteredBeforeIso: string, alertLookbackMs: number, limit: number): UnalertedHandoff[];
+  countOpen(): { pending: number; abandonedLast24h: number };
 }
 
 export interface MediaSendRepository {
@@ -758,6 +908,8 @@ export interface ConversationRow {
   assigned_line_id: string | null;
   assigned_agent_chat: string | null;
   conversation_mode: ConversationMode | null;
+  /** Last entry into human_pending; null before 2026-12-16. */
+  human_pending_at?: string | null;
   selected_experience_id: string | null;
 }
 
@@ -887,6 +1039,8 @@ export interface CustomerDataRepository {
     identityAliases: number;
     quarantinedItems: number;
     metaConversionEvents: number;
+    llmExperimentAssignments: number;
+    ownerAlertOutbox: number;
   };
 }
 
@@ -934,6 +1088,21 @@ export interface DayMessage {
   type: string;
   text: string;
   appVersion?: string | null;
+  /** Outbound bot text only: 'llm' (model text) or 'fixed' (engine copy). Absent before attribution. */
+  replySource?: 'llm' | 'fixed' | null;
+  /** The model that wrote this outbound reply, when it came from an LLM. */
+  llm?: {
+    provider: string;
+    model: string;
+    servedModel: string | null;
+    purpose: string;
+    alias: string | null;
+    assignedModel: string | null;
+    experimentId: string | null;
+    turnId: string | null;
+    attemptKind: string | null;
+    latencyMs: number | null;
+  };
 }
 
 /**
@@ -993,6 +1162,10 @@ export interface DayConversationSummary {
   aiCompletionTokens: number;
   aiCalls: number;
   aiUsageBreakdown: AiUsageBreakdown;
+  /** AI usage in the window by provider, model and purpose (legacy rows: provider 'legacy'). */
+  llmUsageByModel?: LlmCustomerModelUsage[];
+  /** Latest experiment arm, if the customer was ever assigned. */
+  llmAssignment?: LlmExperimentAssignment | null;
   /** Messages the team sent through the bridge in this window. */
   operatorMessages: number;
   /** Deposit confirmed (payment approved or /booking). */
@@ -1031,6 +1204,10 @@ export interface PeriodActivityTotals {
   botDepositConversations: number;
   /** Bot deposit request with no team message in the window: closed without the bridge. */
   botDepositWithoutBridge: number;
+  /** Every provider attempt in the window by the model that actually ran it. */
+  llmUsageByModel?: LlmServedModelStats[];
+  /** Funnel per assigned arm for every experiment on record (all time, not windowed). */
+  llmExperiments?: Array<{ experimentId: string; startedAt: string; configurationJson: string; arms: LlmAssignedModelFunnel[] }>;
 }
 
 export interface DayActivityResult {
@@ -1071,10 +1248,12 @@ export interface Repositories {
   optOut: OptOutRepository;
   aiCache: AiCacheRepository;
   aiUsage: AiUsageRepository;
+  llm: LlmRoutingRepository;
   ownerAlert: OwnerAlertRepository;
   mediaSend: MediaSendRepository;
   paymentReservation: PaymentReservationRepository;
   bridgeSession: BridgeSessionRepository;
+  ownerAlertOutbox: OwnerAlertOutboxRepository;
   stats: StatsRepository;
   systemErrors: SystemErrorRepository;
   identityAlias: IdentityAliasRepository;

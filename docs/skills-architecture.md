@@ -320,7 +320,7 @@ An unmapped plan is cleared without changing conversation mode or team assignmen
 ## Prompt size budget
 
 The assembled system prompt is sent on **every** turn, plus recent history and the latest inbound,
-so skill and JSON-pack growth is a recurring per-message cost. `DeepSeekLlmClient` keeps the newest
+so skill and JSON-pack growth is a recurring per-message cost. `RoutedLlmClient` keeps the newest
 complete history messages within both `DEEPSEEK_HISTORY_MAX_CHARS` and the configured model context
 window; it never slices a message. `npm run measure:prompt` reserves history, current-message, and
 output tokens and fails if their projected sum exceeds `DEEPSEEK_CONTEXT_WINDOW_TOKENS`
