@@ -297,3 +297,39 @@ export function selectThemedImage(
   // every further send would show the same photo once the 72h window is full.
   return candidates[Math.floor(Math.random() * candidates.length)] ?? null;
 }
+
+/**
+ * One distinct photo per theme slot, all from `siteId`, for the post-quote persuasion.
+ * Photos unseen in the last 72h (conversation and follow-up namespaces) come first;
+ * a slot whose theme has no photo left at that site is dropped, never filled from
+ * another site or theme. Callers pass skills already scoped to the plan.
+ */
+export function selectFollowupImages(
+  skills: Skills,
+  repos: Repositories,
+  phone: string,
+  types: readonly string[],
+  experienceId: string | null | undefined,
+  siteId: string | undefined,
+): InternalGalleryImage[] {
+  if (!canSendImage(repos, phone)) return [];
+  const experience = findActiveExperience(skills, experienceId);
+  if (!siteId && experience && getSites(experience).length > 1) return [];
+  const gallery = getGalleryImages(skills, experienceId)
+    .filter(image => !siteId || image.siteId === siteId);
+  const cutoff = new Date(Date.now() - MS_72H).toISOString();
+  const seen = (image: InternalGalleryImage): boolean => {
+    const sentAt = galleryImageLastSentAt(repos, phone, image);
+    return (sentAt !== null && sentAt >= cutoff)
+      || repos.mediaSend.hasRecentSameImage(phone, followupGalleryMediaId(image), cutoff);
+  };
+  const picked: InternalGalleryImage[] = [];
+  for (const type of types) {
+    const pool = gallery.filter(image => image.type === type && !picked.some(p => p.url === image.url));
+    const unseen = pool.filter(image => !seen(image));
+    const from = unseen.length > 0 ? unseen : pool;
+    const image = from[Math.floor(Math.random() * from.length)];
+    if (image) picked.push(image);
+  }
+  return picked;
+}

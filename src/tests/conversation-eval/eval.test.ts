@@ -156,6 +156,26 @@ describe('Conversation Quality Eval V2', () => {
     }
   });
 
+  it.each(['scenarios', 'scenarios-en'])('keeps a replay after the live opener across a return gap (%s)', async dir => {
+    const scenario = loadScenarios(join(__dirname, dir)).find(item => item.id === 'returning-r01-after-c01')!;
+    const [opener, group, returning] = scenario.turns;
+    const ctx = createRunContext({ phoneSuffix: 902 });
+    mockLlmComplete.mockReset();
+    mockAnalyzeLead.mockReset();
+    mockLlmComplete.mockResolvedValueOnce(defaultMockResult(opener.mockReply))
+      .mockResolvedValueOnce(defaultMockResult(returning.mockReply));
+    try {
+      await runTurn(ctx, opener, 1, 'live');
+      await runTurn(ctx, group, 2, 'live');
+      expect(ctx.repos.message.getLastOutboundTextBody(ctx.customerPhone)).toBe(group.mockReply);
+      await runTurn(ctx, returning, 3, 'live');
+      const prompt = mockLlmComplete.mock.calls.at(-1)?.[0].systemPrompt;
+      expect(prompt).toMatch(/REGRESO: hace 78 días[^\n]*plan=CORE[^\n]*personas=4/);
+    } finally {
+      ctx.destroy();
+    }
+  });
+
   it.each(['deterministic', 'live'] as const)('supplies first-plan gallery state with %s setup', async mode => {
     const scenario = scenarios.find(item => item.id === 'plan-selection-gallery')!;
     const ctx = createRunContext({ phoneSuffix: 901 });

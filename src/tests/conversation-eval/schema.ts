@@ -163,6 +163,7 @@ const outputFlagSchema = z.enum([
   'shouldSendImage',
   'shouldSendOwnerImage',
   'shouldSendGalleryImages',
+  'hasQuotePhotos',
   'usedAi',
   'priceJustGiven',
   'conversationMode',

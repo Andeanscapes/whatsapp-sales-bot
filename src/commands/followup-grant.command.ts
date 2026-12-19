@@ -31,6 +31,7 @@ export async function followupGrantHandler(ctx: CommandContext): Promise<string>
       + 'No se puede autorizar por encima de una negativa del cliente.';
   }
 
+  if (ctx.args[1] !== 'confirm') return 'Solo con permiso documentado del cliente para marketing por WhatsApp: /followupgrant <telefono> confirm';
   const grantedBy = `telegram:${ctx.chatId}`;
   // Live row and audit row commit together: a grant the ledger never saw would leave
   // the same unanswerable history this table exists to prevent.

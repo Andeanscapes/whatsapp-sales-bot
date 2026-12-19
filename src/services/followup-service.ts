@@ -6,13 +6,15 @@ import type {
   FollowupCandidateRow,
   ConsentAskCandidateRow,
   RecurringCandidateRow,
+  PersuasionCandidateRow,
 } from '../db/repositories/index.js';
 import { sendTemplate, sendImageUrlWithId, sendTextWithId, MAX_IMAGE_CAPTION_CHARS, WhatsAppSendError } from './whatsapp-client.js';
 import { getSkills } from './skill-loader.js';
-import { findActiveExperience, getActiveExperience, getDynamicPlanImages, getOwnerImage, getPlans, isPlanPaused, resolveCurrentPlanId, scopeGalleryToPlan, type ActiveExperience } from './product-registry.js';
+import { findActiveExperience, getActiveExperience, getDynamicPlanImages, getOwnerImage, getPlans, DAY_PLAN_DURATION, isPlanPaused, resolveCurrentPlanId, scopeGalleryToPlan, type ActiveExperience } from './product-registry.js';
 import { resolveSiteContext } from './qualification-engine.js';
-import { selectThemedImage } from './contextual-media.js';
-import { followupGalleryMediaId, recordImageSend } from './media-service.js';
+import { selectFollowupImages, selectThemedImage } from './contextual-media.js';
+import { PERSUASION_TURN_EVENT, persuasionCycleKey, validatePersuasionCaptions } from './followup-persuasion.js';
+import { followupGalleryMediaId, galleryImageLimit, recordImageSend, remainingGalleryImageBudget } from './media-service.js';
 import { recordOutboundMedia } from './conversation-media.js';
 import { buildSystemPrompt } from './deepseek-client.js';
 import { isStoredDatePast, llmClient } from './response-engine.js';
@@ -400,9 +402,9 @@ export { parseStoredTimestamp };
  * inbound anchor means the customer resumed the conversation while this worker
  * was claiming, resolving assets, or waiting on the LLM.
  */
-function stillDormantAtAnchor(repos: Repositories, phone: string, anchorAt: string): boolean {
+function stillDormantAtAnchor(repos: Repositories, phone: string, anchorAt: string, freeForm = false): boolean {
   const scannedAnchorMs = parseStoredTimestamp(anchorAt);
-  const currentAnchor = repos.message.getLastInboundAt(phone);
+  const currentAnchor = freeForm ? repos.message.getServiceWindowAnchor(phone) : repos.message.getLastInboundAt(phone);
   const currentAnchorMs = currentAnchor ? parseStoredTimestamp(currentAnchor) : Number.NaN;
   return !Number.isNaN(scannedAnchorMs)
     && currentAnchorMs === scannedAnchorMs
@@ -445,6 +447,45 @@ export function resetExhaustedCycleReportCache(): void {
  */
 export function forgetExhaustedCycleReport(phone: string, cycleKey: string): void {
   reportedExhaustedCycles.delete(`${phone}:${cycleKey}`);
+}
+
+async function generateFollowup(
+  repos: Repositories, phone: string, eventId: number, lang: 'es' | 'en',
+  mode: { proactiveMode: 'consent_ask'; consentAskRetryInstruction: boolean; reaskAfterOptOut: boolean }
+    | { proactiveMode: 'persuasion'; persuasionPhotoThemes: string[]; persuasionRetryInstruction: boolean; priceGiven: true },
+) {
+  const turnId = `${mode.proactiveMode}:${eventId}`;
+  let usageId: number | null = null;
+  let recorded = false;
+  try {
+    const fields = repos.conversation.getCollectedFields(phone);
+    const conversation = repos.conversation.getByPhone(phone);
+    if (conversation && isStoredDatePast(conversation)) delete fields.fecha;
+    const result = await llmClient.complete({
+      systemPrompt: buildSystemPrompt({
+        skills: getSkills(), lang, collectedFields: fields,
+        selectedExperienceId: repos.conversation.getSelectedExperienceId(phone), ...mode,
+      }),
+      message: mode.proactiveMode === 'consent_ask' ? CONSENT_ASK_TURN_EVENT : PERSUASION_TURN_EVENT,
+      history: repos.message.getRecentMessages(phone, 10).map(({ role, content }) => ({ role, content })),
+      lang,
+      route: resolveLlmRoute(repos, { customerPhone: phone, purpose: 'follow_up' }),
+      logContext: { turnId, customerRef: customerRefFor(phone) },
+      canAttempt: () => checkBudget(repos, phone).aiAllowed,
+      onAttempt: attempt => {
+        recorded = true;
+        const id = recordLlmAttempt(repos, { phone, purpose: 'follow_up', attempt, turnId });
+        if (attempt.success) usageId = id;
+      },
+    });
+    if (result && !recorded) {
+      usageId = recordLlmAttempt(repos, { phone, purpose: 'follow_up', attempt: { tokens: result.tokens, success: true, llm: result.llm }, turnId });
+    }
+    return { draft: result?.turn.reply, usageId };
+  } catch (err) {
+    logger.warn({ turnId, err }, '[FOLLOWUP] LLM call failed');
+    return { draft: null, usageId: null };
+  }
 }
 
 async function processConsentAsk(repos: Repositories, candidate: ConsentAskCandidateRow): Promise<boolean> {
@@ -548,56 +589,11 @@ async function processConsentAsk(repos: Repositories, candidate: ConsentAskCandi
     return false;
   }
 
-  let draft: string | null = null;
-  let usageRecorded = false;
-  const consentTurnId = `consent_ask:${eventId}`;
-  let consentUsageId: number | null = null;
-  try {
-    // Softer framing applies to the FIRST ask after a stop request only.
-    // `last_opt_out_at` is never cleared (it is the compliance record), so testing
-    // it alone would soften every ask this customer ever receives again.
-    const lastOptOutAt = repos.optOut.getLastOptOutAt(phone);
-    const reaskAfterOptOut = lastOptOutAt !== null
-      && !repos.followupSubscriptionEvent.hasAskedSince(phone, lastOptOutAt);
-    // A stored date that already passed is not "where we left off": live 2026-12-07 the
-    // ask reopened "PRIME para el 24 de octubre" in December.
-    const askFields = repos.conversation.getCollectedFields(phone);
-    const askConversation = repos.conversation.getByPhone(phone);
-    if (askConversation && isStoredDatePast(askConversation)) delete askFields.fecha;
-    const result = await llmClient.complete({
-      systemPrompt: buildSystemPrompt({
-        skills: getSkills(),
-        lang: language,
-        collectedFields: askFields,
-        selectedExperienceId: repos.conversation.getSelectedExperienceId(phone),
-        proactiveMode: 'consent_ask',
-        consentAskRetryInstruction,
-        reaskAfterOptOut,
-      }),
-      // Internal turn signal, explicitly defined in the assembled RUNTIME block.
-      // An empty customer turn made the model continue the previous sales question
-      // instead of applying the proactive mode. Not `[[…]]`-shaped on purpose — see
-      // CONSENT_ASK_TURN_EVENT.
-      message: CONSENT_ASK_TURN_EVENT,
-      history: repos.message.getRecentMessages(phone, 10)
-        .map(entry => ({ role: entry.role, content: entry.content })),
-      lang: language,
-      route: resolveLlmRoute(repos, { customerPhone: phone, purpose: 'follow_up' }),
-      logContext: { turnId: consentTurnId, customerRef: customerRefFor(phone) },
-      canAttempt: () => checkBudget(repos, phone).aiAllowed,
-      onAttempt: attempt => {
-        usageRecorded = true;
-        const id = recordLlmAttempt(repos, { phone, purpose: 'follow_up', attempt, turnId: consentTurnId });
-        if (attempt.success) consentUsageId = id;
-      },
-    });
-    draft = result?.turn.reply ?? null;
-    if (result && !usageRecorded) {
-      consentUsageId = recordLlmAttempt(repos, { phone, purpose: 'follow_up', attempt: { tokens: result.tokens, success: true, llm: result.llm }, turnId: consentTurnId });
-    }
-  } catch (err) {
-    logger.warn({ phone, err }, '[FOLLOWUP] consent ask LLM call failed');
-  }
+  const lastOptOutAt = repos.optOut.getLastOptOutAt(phone);
+  const { draft, usageId: consentUsageId } = await generateFollowup(repos, phone, eventId, language, {
+    proactiveMode: 'consent_ask', consentAskRetryInstruction,
+    reaskAfterOptOut: lastOptOutAt !== null && !repos.followupSubscriptionEvent.hasAskedSince(phone, lastOptOutAt),
+  });
 
   if (!draft) {
     // The provider attempt consumed budget and failed to produce usable text.
@@ -627,7 +623,8 @@ async function processConsentAsk(repos: Repositories, candidate: ConsentAskCandi
   // proactive ask inappropriate even though the original SQL scan was valid.
   const subscription = repos.followupSubscription.getByPhone(phone);
   if (
-    !stillDormantAtAnchor(repos, phone, candidate.anchor_at)
+    !stillDormantAtAnchor(repos, phone, candidate.anchor_at, true)
+    || Date.now() >= windowClosesMs || repos.isPaused() || isBlockedState(repos, phone)
     || repos.conversation.getMode(phone) === 'human_pending'
     || (subscription !== null && subscription.status !== 'unasked')
     || isStoredPlanPaused(repos.conversation.getSelectedExperienceId(phone), repos.conversation.getCollectedPlan(phone))
@@ -765,6 +762,240 @@ export async function runConsentAskCycle(repos: Repositories): Promise<void> {
       await processConsentAsk(repos, candidate);
     } catch (err) {
       logger.error(err, '[FOLLOWUP] consent ask processing failed');
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Post-quote persuasion (free-form, LLM-written captions, inside the 24h window)
+// ---------------------------------------------------------------------------
+
+/** Silence after WhatsApp accepts the complete quote, in ms. */
+export function persuasionThresholdMs(): number {
+  if (env.FOLLOWUP_DEV_PERSUASION_SECONDS > 0) return env.FOLLOWUP_DEV_PERSUASION_SECONDS * 1_000;
+  return env.FOLLOWUP_PERSUASION_HOURS_AFTER_INBOUND * 3_600_000;
+}
+
+/** A re-quote inside this span never earns a second persuasion. */
+export const PERSUASION_COOLDOWN_MS = 7 * 24 * 3_600_000;
+
+/**
+ * Configured theme slots. A plan with no night has no stay to show, so every slot
+ * uses the plan's own catalog gallery theme; theme names stay out of TypeScript.
+ */
+export function persuasionPhotoSlots(plan: ActiveExperience['plans'][number]): string[] {
+  const slots = env.FOLLOWUP_PERSUASION_IMAGE_TYPES.split(',')
+    .map(type => type.trim())
+    .filter(Boolean);
+  if (!DAY_PLAN_DURATION.test(plan.duration ?? '')) return slots;
+  const theme = plan.galleryTheme;
+  return theme ? slots.map(() => theme) : [];
+}
+
+/**
+ * Persuasion runs inside the free-form window before the consent ask (owner decision
+ * 2026-12-18): never while an ask waits for its answer, after a refusal or a revocation.
+ * Must agree with the `listPersuasionCandidates` clause (asserted).
+ */
+export function canPersuade(repos: Repositories, phone: string): boolean {
+  const status = repos.followupSubscription.getByPhone(phone)?.status;
+  return (!status || status === 'unasked' || status === 'active')
+    && repos.followupConsentGrant.latestCustomerDecision(phone)?.decision !== 'decline';
+}
+
+/** Minimum gap between the photos and a consent ask that is still ahead. */
+function consentGapMs(): number {
+  return env.FOLLOWUP_DEV_PERSUASION_SECONDS > 0 ? 30_000 : 6 * 3_600_000;
+}
+
+export function persuasionDueAt(quote: string, anchor: string, earliest: number, subscriptionStatus?: string | null): number | null {
+  const accelerated = env.FOLLOWUP_DEV_PERSUASION_SECONDS > 0;
+  const due = Math.max(earliest, parseStoredTimestamp(quote) + persuasionThresholdMs());
+  const sendAt = accelerated ? due : nextTemplateSendAt(new Date(due)).getTime();
+  // A lead not yet asked still gets the consent ask: the photos must leave it room.
+  const askAhead = env.FOLLOWUP_CONSENT_ASK_ENABLED && subscriptionStatus !== 'active';
+  const cutoff = askAhead ? Math.min(consentThresholdMs() - consentGapMs(), FREE_FORM_WINDOW_MS) : FREE_FORM_WINDOW_MS;
+  return sendAt < parseStoredTimestamp(anchor) + cutoff ? sendAt : null;
+}
+
+function canContinuePersuasion(repos: Repositories, candidate: PersuasionCandidateRow, remaining: number): boolean {
+  const phone = candidate.customer_phone;
+  const current = repos.conversation.getByPhone(phone);
+  const now = Date.now();
+  return !!current && env.FOLLOWUP_PERSUASION_ENABLED && env.SEND_IMAGES_ENABLED
+    && !repos.isPaused() && !isBlockedState(repos, phone)
+    && (current.conversation_mode ?? 'bot') === 'bot' && !repos.bridgeSession.getByCustomer(phone)
+    && current.lead_intent !== 'not_interested'
+    && canPersuade(repos, phone)
+    && current.collected_plan === candidate.collected_plan && !!current.price_given_at
+    && current.selected_experience_id === candidate.selected_experience_id
+    && !isStoredPlanPaused(current.selected_experience_id, current.collected_plan)
+    && persuasionDueAt(candidate.quote_at, candidate.anchor_at, now, repos.followupSubscription.getByPhone(phone)?.status) === now
+    && (env.FOLLOWUP_DEV_PERSUASION_SECONDS > 0 || isTemplateSendHour())
+    && stillDormantAtAnchor(repos, phone, candidate.anchor_at, true)
+    && remainingGalleryImageBudget(repos, phone) >= remaining;
+}
+
+async function processPersuasion(repos: Repositories, candidate: PersuasionCandidateRow): Promise<boolean> {
+  const phone = candidate.customer_phone;
+  const cycleKey = persuasionCycleKey(candidate.quote_id);
+  const eventId = repos.followupSubscriptionEvent.claim(
+    phone,
+    'persuasion',
+    cycleKey,
+    env.FOLLOWUP_MAX_ATTEMPTS,
+    env.FOLLOWUP_CLAIM_STALE_MINUTES,
+  );
+  if (eventId === null) return false;
+  const retry = (repos.followupSubscriptionEvent.getByPhoneKindCycle(phone, 'persuasion', cycleKey)?.attempts ?? 1) > 1;
+
+  const release = (reason: string): false => {
+    repos.followupSubscriptionEvent.releaseClaim(eventId);
+    logger.info({ phone, reason }, '[FOLLOWUP] persuasion skipped');
+    return false;
+  };
+  if (repos.message.latestMessageId(phone) !== candidate.quote_id || !canContinuePersuasion(repos, candidate, 1)) {
+    return release('ineligible');
+  }
+
+  const skills = getSkills();
+  const experience = candidate.selected_experience_id
+    ? findActiveExperience(skills, candidate.selected_experience_id)
+    : getActiveExperience(skills);
+  const planId = experience ? resolveCurrentPlanId(experience, candidate.collected_plan) : null;
+  const plan = experience && planId ? getPlans(experience).find(entry => entry.id === planId) : undefined;
+  if (!experience || !plan) {
+    repos.followupSubscriptionEvent.markFailed(eventId, 'plan_unresolved');
+    return false;
+  }
+  const siteId = plan.siteId ?? followupSiteId(repos, phone, experience, planId);
+  const images = selectFollowupImages(
+    scopeGalleryToPlan(skills, planId),
+    repos,
+    phone,
+    persuasionPhotoSlots(plan).slice(0, Math.min(galleryImageLimit(), remainingGalleryImageBudget(repos, phone))),
+    experience.id,
+    siteId,
+  ).filter((image): image is typeof image & { type: string } => !!image.type && isPublicHttpsUrl(image.url));
+  if (images.length === 0) {
+    repos.followupSubscriptionEvent.markFailed(eventId, 'no_photos');
+    return false;
+  }
+
+  const budget = checkBudget(repos, phone);
+  if (!budget.aiAllowed) return release(`ai_blocked:${budget.reason ?? 'unknown'}`);
+
+  const language = candidate.language === 'en' ? 'en' : 'es';
+  const { draft, usageId } = await generateFollowup(repos, phone, eventId, language, {
+    proactiveMode: 'persuasion', priceGiven: true,
+    persuasionPhotoThemes: images.map(image => image.type),
+    persuasionRetryInstruction: retry,
+  });
+  if (!draft) {
+    repos.followupSubscriptionEvent.markFailed(eventId, 'llm_no_draft');
+    return false;
+  }
+  const validation = validatePersuasionCaptions(draft, images.length);
+  if (!validation.ok || !validation.captions) {
+    repos.followupSubscriptionEvent.markFailed(eventId, `draft_${validation.reason ?? 'invalid'}`);
+    logger.warn({ phone, reason: validation.reason }, '[FOLLOWUP] persuasion draft rejected');
+    return false;
+  }
+  const captions = validation.captions;
+
+  // The LLM call takes seconds: the customer may have written meanwhile.
+  if (repos.message.latestMessageId(phone) !== candidate.quote_id || !canContinuePersuasion(repos, candidate, images.length)) {
+    return release('customer_active');
+  }
+
+  repos.followupSubscriptionEvent.startDispatching(
+    eventId,
+    new Date(Date.now() + env.FOLLOWUP_CLAIM_STALE_MINUTES * 60_000).toISOString(),
+  );
+  let firstMessageId: string | null = null;
+  for (const [index, image] of images.entries()) {
+    // A reply between photos stops the rest; what already shipped stays recorded.
+    if (index > 0 && !canContinuePersuasion(repos, candidate, images.length - index)) {
+      if (firstMessageId) repos.followupSubscriptionEvent.markAccepted(eventId, firstMessageId);
+      logger.info({ phone, partial: true, sent: index, total: images.length }, '[FOLLOWUP] persuasion stopped — eligibility changed');
+      return true;
+    }
+    const caption = captions[index];
+    try {
+      const { whatsappMessageId } = await sendImageUrlWithId(phone, image.url, caption);
+      firstMessageId ??= whatsappMessageId;
+      repos.runInTransaction(() => {
+        repos.message.addMessage({
+          customer_phone: phone,
+          direction: 'outbound',
+          message_type: 'text',
+          body: caption,
+          llm_usage_id: usageId,
+          reply_source: 'llm',
+          created_at: new Date().toISOString(),
+          whatsapp_message_id: whatsappMessageId,
+        });
+        recordImageSend(repos, phone, followupGalleryMediaId(image));
+      });
+      recordOutboundMedia(repos, {
+        phone,
+        url: image.url,
+        mediaId: followupGalleryMediaId(image),
+        caption,
+        carriedReply: true,
+        flow: 'persuasion',
+        sequence: index,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'unknown_error';
+      if (error instanceof WhatsAppSendError && error.deliveryUncertain) {
+        repos.followupSubscriptionEvent.markUncertain(eventId, reason);
+        const mediaId = followupGalleryMediaId(image);
+        recordOutboundMedia(repos, { phone, url: image.url, mediaId, caption, carriedReply: true, flow: 'persuasion', sequence: index });
+        recordImageSend(repos, phone, mediaId);
+        logger.warn({ phone, partial: index > 0, sent: index, total: images.length }, '[FOLLOWUP] persuasion delivery uncertain');
+        return false;
+      }
+      if (firstMessageId) {
+        repos.followupSubscriptionEvent.markAccepted(eventId, firstMessageId);
+        logger.warn({ phone, partial: true, sent: index, total: images.length, reason }, '[FOLLOWUP] persuasion stopped mid-sequence');
+        return true;
+      }
+      repos.followupSubscriptionEvent.markFailed(eventId, reason);
+      logger.warn({ phone, reason }, '[FOLLOWUP] persuasion send failed');
+      return false;
+    }
+  }
+  if (firstMessageId) repos.followupSubscriptionEvent.markAccepted(eventId, firstMessageId);
+  logger.info({ phone, photos: images.length, themes: images.map(image => image.type) }, '[FOLLOWUP] persuasion sent');
+  return true;
+}
+
+export async function runPersuasionCycle(repos: Repositories): Promise<void> {
+  if (!env.FOLLOWUP_PERSUASION_ENABLED || !env.SEND_IMAGES_ENABLED || !galleryImageLimit() || repos.isPaused()) return;
+  // Marketing hours like the templates; the dev accelerator skips the gate so it can be tested anytime.
+  if (env.FOLLOWUP_DEV_PERSUASION_SECONDS === 0 && !isTemplateSendHour()) return;
+
+  const now = Date.now();
+  let candidates: PersuasionCandidateRow[];
+  try {
+    candidates = repos.conversation.listPersuasionCandidates({
+      allowlist: devAllowlist(),
+      maxAttempts: env.FOLLOWUP_MAX_ATTEMPTS,
+      silentSinceIso: new Date(now - persuasionThresholdMs()).toISOString(),
+      windowExpiryIso: new Date(now - FREE_FORM_WINDOW_MS).toISOString(),
+      cooldownSinceIso: new Date(now - PERSUASION_COOLDOWN_MS).toISOString(),
+      limit: env.FOLLOWUP_MAX_SENDS_PER_TICK,
+    });
+  } catch (err) {
+    logger.error(err, '[FOLLOWUP] persuasion candidate query failed');
+    return;
+  }
+  for (const candidate of candidates) {
+    try {
+      await processPersuasion(repos, candidate);
+    } catch (err) {
+      logger.error(err, '[FOLLOWUP] persuasion processing failed');
     }
   }
 }
@@ -1023,6 +1254,8 @@ export async function runRecurringCycle(repos: Repositories): Promise<void> {
 /** One tick: consent ask first, then recurring sends. Each stage self-gates. */
 export async function runAllFollowupCycles(repos: Repositories): Promise<void> {
   await runFollowupCycle(repos);
+  // Before the consent ask: on a shared tick the photos land first, the ask stays last.
+  await runPersuasionCycle(repos);
   await runConsentAskCycle(repos);
   await runRecurringCycle(repos);
 }
@@ -1041,6 +1274,7 @@ function runFollowupTick(repos: Repositories): Promise<void> {
 export function startFollowupScheduler(repos: Repositories): ReturnType<typeof setInterval> | undefined {
   const anyStageEnabled = env.ALLOW_FOLLOWUP_TEMPLATE
     || env.FOLLOWUP_CONSENT_ASK_ENABLED
+    || env.FOLLOWUP_PERSUASION_ENABLED
     || env.FOLLOWUP_RECURRING_ENABLED;
   if (!anyStageEnabled) return undefined;
 
@@ -1051,6 +1285,8 @@ export function startFollowupScheduler(repos: Repositories): ReturnType<typeof s
       oneShotThresholdHours: silenceThresholdHours(),
       consentAskEnabled: env.FOLLOWUP_CONSENT_ASK_ENABLED,
       consentThresholdSeconds: Math.round(consentThresholdMs() / 1000),
+      persuasionEnabled: env.FOLLOWUP_PERSUASION_ENABLED,
+      persuasionThresholdSeconds: Math.round(persuasionThresholdMs() / 1000),
       recurringEnabled: env.FOLLOWUP_RECURRING_ENABLED,
       recurringDevSeconds: env.FOLLOWUP_DEV_RECURRING_SECONDS,
       maxRecurringSends: env.FOLLOWUP_MAX_RECURRING_SENDS,

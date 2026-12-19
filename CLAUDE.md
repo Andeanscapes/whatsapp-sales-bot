@@ -36,7 +36,7 @@ npm run eval:conversations:llm-bot
 - Photos ship only from a model-emitted `[[FOTOS:<theme>]]` marker; a photo request is
   the photo nouns **or** a visual imperative ("muéstrame", "show me"), and a repeat
   request needs the marker again
-- Conversation = natural inbound only; automated outbound = 3 gated paths (post-24h template, consent ask, recurring template)
+- Conversation = natural inbound only; automated outbound = 4 gated paths (post-24h template, consent ask, recurring template, post-quote persuasion)
 - Never log WhatsApp/DeepSeek/Telegram secrets; bind Fastify to `127.0.0.1`
 - Live eval = 32 scenarios / ~$0.50. Deterministic pack = 49 scenarios. A live-only
   failure is often scenario fidelity, not the prompt

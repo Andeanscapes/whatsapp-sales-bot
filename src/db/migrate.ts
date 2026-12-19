@@ -240,6 +240,9 @@ function migrateLlmAttribution(db: Database.Database): void {
     END
   `);
   addColumnIfMissing(db, 'messages', 'reply_source', 'TEXT');
+  addColumnIfMissing(db, 'messages', 'quoted_plan_id', 'TEXT');
+  addColumnIfMissing(db, 'messages', 'meta_sent_at', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_quote ON messages(created_at) WHERE quoted_plan_id IS NOT NULL');
   db.exec('CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_ai_usage_phone_created ON ai_usage(customer_phone, created_at)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_ai_usage_provider_created ON ai_usage(provider, created_at)');

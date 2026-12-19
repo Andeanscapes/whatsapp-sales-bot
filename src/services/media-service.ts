@@ -94,7 +94,8 @@ export function remainingGalleryImageBudget(repos: Repositories, phone: string):
   const day = new Date(now - 24 * 60 * 60 * 1000).toISOString();
   const count = (cutoff: string) =>
     repos.mediaSend.countRecentImagesWithPrefix(phone, cutoff, GALLERY_MEDIA_ID_PREFIX)
-    + repos.mediaSend.countRecentImagesWithPrefix(phone, cutoff, REQUESTED_GALLERY_MEDIA_ID_PREFIX);
+    + repos.mediaSend.countRecentImagesWithPrefix(phone, cutoff, REQUESTED_GALLERY_MEDIA_ID_PREFIX)
+    + repos.mediaSend.countRecentImagesWithPrefix(phone, cutoff, FOLLOWUP_GALLERY_MEDIA_ID_PREFIX);
   const hourly = count(hour);
   const daily = count(day);
   return Math.max(0, Math.min(
@@ -226,8 +227,13 @@ export function selectBalancedByCategory(
     image.type === theme.type && (image.siteId ?? '') === theme.siteId;
   // Resolved once per call: this used to run two queries per image, and the sort
   // comparator re-ran them O(n log n) times for a photo-rich category.
+  // Follow-up photos (persuasion, consent ask) count here as a preference only: a request
+  // right after the persuasion should show new photos, but a repeat is still allowed below.
   const lastSentByUrl = new Map<string, string | null>(
-    allImages.map(image => [image.url, galleryImageLastSentAt(repos, phone, image)]),
+    allImages.map(image => [image.url, latestSentAt(
+      galleryImageLastSentAt(repos, phone, image),
+      repos.mediaSend.getLastSentAtForImage(phone, followupGalleryMediaId(image)),
+    )]),
   );
   const lastSent = (image: InternalGalleryImage) => lastSentByUrl.get(image.url) ?? null;
   const unseenPools = themes
@@ -249,6 +255,12 @@ export function selectBalancedByCategory(
   }
 
   return selected;
+}
+
+function latestSentAt(a: string | null, b: string | null): string | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return a > b ? a : b;
 }
 
 function appendRoundRobin(

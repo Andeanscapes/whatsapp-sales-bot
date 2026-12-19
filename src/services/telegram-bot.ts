@@ -866,8 +866,8 @@ export function registerCommands(): void {
 
   registerCommand({
     name: 'followupgrant',
-    description: 'Aprobar follow-up template para cliente',
-    usage: '<telefono>',
+    description: 'Confirmar permiso documentado para marketing por WhatsApp',
+    usage: '<telefono> confirm',
     ownerOnly: true,
     handler: followupGrantHandler,
   });

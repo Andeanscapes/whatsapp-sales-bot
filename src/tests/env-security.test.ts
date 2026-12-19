@@ -25,6 +25,12 @@ describe('production environment security', () => {
     expect(envSchema.safeParse({ ...productionEnv, FOLLOWUP_TEMPLATE_SEND_START_HOUR_BOGOTA: '0', FOLLOWUP_TEMPLATE_SEND_END_HOUR_BOGOTA: '24' }).success).toBe(true);
   });
 
+  it('rejects the persuasion dev accelerator in production', () => {
+    expect(envSchema.safeParse({ ...productionEnv, FOLLOWUP_PERSUASION_IMAGE_TYPES: 'a,b,c,d,e' }).success).toBe(false);
+    expect(envSchema.safeParse({ ...productionEnv, FOLLOWUP_DEV_PERSUASION_SECONDS: '30' }).success).toBe(false);
+    expect(envSchema.safeParse({ ...productionEnv, FOLLOWUP_PERSUASION_ENABLED: 'true' }).success).toBe(true);
+  });
+
   it('rejects placeholder production credentials', () => {
     expect(envSchema.safeParse({ ...productionEnv, WHATSAPP_VERIFY_TOKEN: 'change-me' }).success).toBe(false);
   });

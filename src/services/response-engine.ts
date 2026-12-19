@@ -7,7 +7,7 @@ import { scoreMessage, computeHybridScore, computeAnalyzerFallbackScore, type Ll
 import { checkTimeWindow } from './time-window-policy.js';
 import { checkBudget } from './budget-guard.js';
 import { reportAiBudgetBlocked } from './whatsapp-operational-health.js';
-import { buildSystemPrompt } from './deepseek-client.js';
+import { assembleReplyPrompt } from './skills-prompt-assembly.js';
 import { extractCustomerContext } from './customer-context.js';
 import { RoutedLlmClient } from './llm/routed-llm-client.js';
 import { runLeadAnalysis } from './lead-analysis-runner.js';
@@ -77,6 +77,7 @@ import {
   isExplicitCloseCtaConfirmation,
   matchesCloseCtaQuestion,
   replyMentionsPrice,
+  splitQuoteCaptions,
   containsHandoffPhrase,
   containsUnsafeReservationClaim,
   containsPaymentDetailLeak,
@@ -1154,7 +1155,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     if (!storeInbound) return;
     repos.message.addMessage({
       whatsapp_message_id: messageId, customer_phone: customerPhone, direction: 'inbound',
-      message_type: 'text', body: message, created_at: new Date().toISOString(), raw_json: null,
+      message_type: 'text', body: message, created_at: new Date().toISOString(), raw_json: null, meta_sent_at: input.metaSentAt,
     });
   };
 
@@ -2218,6 +2219,10 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     && storedConversation?.lead_intent !== 'not_interested'
     && (currentSubscription == null || (currentSubscription.status === 'unasked' && currentSubscription.deferred_reask_used === 0))
     && (consentDevAllowlist.length === 0 || consentDevAllowlist.includes(customerPhone));
+  const firstCard = planSelectedThisTurn && !galleryRequestedForReopen && !galleryShown
+    && env.SEND_IMAGES_ENABLED && galleryImagesRemaining > 0 && galleryImageLimit() > 0
+    ? findPlanBrochureImage(getDynamicPlanImages(skills), activeExperience.id, activePlanId)
+    : undefined;
   const promptInput = {
     skills: planGallerySkills,
     lang,
@@ -2246,6 +2251,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       && isPostQuoteDoubt(message) && hasTwoAnsweredPostQuoteDoubts(recentMessages, priceGivenAt),
     dateSelectedThisTurn,
     planSelectedThisTurn,
+    quotePhotosAvailable: !!firstCard && !planCardSentRecently(repos, customerPhone, firstCard),
     closeCtaAcceptedThisTurn,
     reservationRequestedThisTurn,
     requestedAvailabilityDate: consentAnswerTurn || !availabilityDay ? undefined : requestedDate,
@@ -2278,7 +2284,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     replyLanguage: turnLanguage.replyLanguage,
     languageSwitchedThisTurn: turnLanguage.switched,
   };
-  const systemPrompt = buildSystemPrompt(promptInput);
+  let prompt = assembleReplyPrompt(promptInput);
   const llmHistory = recentMessages.map(m => ({ role: m.role, content: m.content }));
   // The inbound WhatsApp id ties every attempt of this turn (reply, rewrite, analyzer) together.
   const llmTurnId = messageId ?? randomUUID();
@@ -2288,7 +2294,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   let replyUsageRecorded = false;
   let selectedUsageId: number | null = null;
   const llmResult = await llmClient.complete({
-    systemPrompt,
+    systemPrompt: prompt.systemPrompt,
     message,
     history: llmHistory,
     lang,
@@ -2375,15 +2381,16 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       themes: galleryCorrectionNeeded ? galleryRequestThemes : undefined,
       quoteMismatch: quoteCorrectionNeeded ? JSON.stringify(initialQuoteMismatches.slice(0, 10)) : undefined,
     }, '[LLM] retrying incomplete active reply');
+    const retryPrompt = assembleReplyPrompt({
+      ...promptInput,
+      // The draft priced on its own: give the retry a fresh QUOTE LOCK to copy.
+      ...(quoteCorrectionNeeded ? { priceGiven: false } : {}),
+      galleryRetryInstruction: galleryCorrectionNeeded,
+      advanceQuestionRetryInstruction: advanceQuestionCorrectionNeeded,
+      quoteRetryInstruction: quoteCorrectionNeeded,
+    });
     const retryResult = await llmClient.complete({
-      systemPrompt: buildSystemPrompt({
-        ...promptInput,
-        // The draft priced on its own: give the retry a fresh QUOTE LOCK to copy.
-        ...(quoteCorrectionNeeded ? { priceGiven: false } : {}),
-        galleryRetryInstruction: galleryCorrectionNeeded,
-        advanceQuestionRetryInstruction: advanceQuestionCorrectionNeeded,
-        quoteRetryInstruction: quoteCorrectionNeeded,
-      }),
+      systemPrompt: retryPrompt.systemPrompt,
       message,
       history: llmHistory,
       lang,
@@ -2396,6 +2403,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       },
     });
     if (retryResult) {
+      prompt = retryPrompt;
       llmTurn = retryResult.turn;
       consentAskInChat = takeConsentMarker(llmTurn, inChatConsentAsk, customerPhone);
       selectedUsageId = retryUsageId;
@@ -2986,6 +2994,22 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   }
   diagnosticMediaReply(strippedReplyText, requestedGalleryImageUrls.length, customerPhone);
   const galleryRequestedByCustomer = galleryRequestedForReopen;
+  let quotePhotos: ProcessMessageOutput['quotePhotos'];
+  const { quotePhoto } = prompt;
+  if (quotePhoto && quotePhoto.planId === merged.plan && quotePhoto.siteId === selectedPlanSiteId
+    && outputPriceJustGiven && !softUnsafePhrasing
+    && cardPlanIds.length === 1 && cardPlanIds[0] === merged.plan && singleQuote === merged.plan
+    && mediaMarkerParsed?.atEnd && mediaMarkerParsed.requestedThemes.length === 1
+    && mediaMarkerParsed.requestedThemes[0] === quotePhoto.theme && requestedGalleryImageUrls.length > 0) {
+    const url = requestedGalleryImageUrls[0];
+    const captions = splitQuoteCaptions(strippedReplyText);
+    if (url && captions && getGalleryImages(replyGallerySkills, activeExperience.id).some(
+      image => image.url === url && image.siteId === quotePhoto.siteId && image.type === quotePhoto.theme,
+    )) {
+      quotePhotos = { ...captions, url };
+      requestedGalleryImageUrls = [url];
+    }
+  }
 
   return {
     reply: strippedReplyText, shouldSendReply: true,
@@ -3006,10 +3030,13 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     requestedGalleryImages: requestedGalleryImageUrls.length > 0 ? requestedGalleryImageUrls : undefined,
     contextualImage: contextualImage ? { url: contextualImage.url } : undefined,
     priceJustGiven: outputPriceJustGiven,
+    ...(outputPriceJustGiven && singleQuote && singleQuote === merged.plan && !quoteScenario?.hypothetical
+      && !softUnsafePhrasing && !priceObjectionThisTurn ? { quotedPlanIdForFollowup: singleQuote } : {}),
     planSwitchedAfterQuote,
     quotedPlanId,
     comparedPlanIds,
     cardPlanIds,
+    quotePhotos,
     priceObjectionThisTurn,
     galleryRequestedByCustomer,
     consentAskInChat: consentAskInChat && !needsHumanEffective && isFollowupPermissionQuestion(strippedReplyText),

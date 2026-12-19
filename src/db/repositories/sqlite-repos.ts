@@ -66,6 +66,7 @@ import type {
   FollowupSubscriptionRow,
   FollowupCandidateRow,
   ConsentAskCandidateRow,
+  PersuasionCandidateRow,
   RecurringCandidateRow,
   FollowupEventRepository,
   FollowupEventRow,
@@ -227,7 +228,7 @@ export class SqliteConversationRepo implements ConversationRepository {
               COALESCE(fs.consent_session, 1) AS consent_session
       FROM conversations c
       JOIN (
-        SELECT customer_phone, MAX(created_at) AS created_at
+        SELECT customer_phone, MAX(COALESCE(meta_sent_at, created_at)) AS created_at
         FROM messages WHERE direction = 'inbound' GROUP BY customer_phone
       ) last_in ON last_in.customer_phone = c.customer_phone
       LEFT JOIN followup_subscriptions fs ON fs.customer_phone = c.customer_phone
@@ -265,6 +266,65 @@ export class SqliteConversationRepo implements ConversationRepository {
       ORDER BY last_in.created_at ASC
       LIMIT @limit
     `).all(input) as ConsentAskCandidateRow[];
+  }
+
+  listPersuasionCandidates(input: {
+    maxAttempts: number;
+    allowlist: string[];
+    silentSinceIso: string;
+    windowExpiryIso: string;
+    cooldownSinceIso: string;
+    limit: number;
+  }): PersuasionCandidateRow[] {
+    return this.db.prepare(`
+      SELECT c.customer_phone, c.language, c.collected_plan, c.selected_experience_id,
+             COALESCE(last_in.meta_sent_at, last_in.created_at) AS anchor_at, q.id AS quote_id, q.created_at AS quote_at,
+             fs.status AS subscription_status
+      FROM messages q
+      JOIN conversations c ON c.customer_phone = q.customer_phone AND c.collected_plan = q.quoted_plan_id
+      JOIN messages last_in ON last_in.id = (
+        SELECT MAX(id) FROM messages WHERE customer_phone = q.customer_phone AND direction = 'inbound'
+      )
+      LEFT JOIN followup_subscriptions fs ON fs.customer_phone = c.customer_phone
+      WHERE c.opt_out_at IS NULL
+        AND c.converted_at IS NULL
+        AND c.handed_off_at IS NULL
+        AND c.soft_closed_at IS NULL
+        AND COALESCE(c.conversation_mode, 'bot') = 'bot'
+        AND c.collected_plan IS NOT NULL
+        AND c.price_given_at IS NOT NULL
+        AND (c.lead_intent IS NULL OR c.lead_intent != 'not_interested')
+        -- Inside the window, before the consent ask (owner decision 2026-12-18). Never while
+        -- an ask waits for its answer, after a refusal or after a revocation.
+        AND (fs.customer_phone IS NULL OR fs.status IN ('unasked', 'active'))
+        -- Same newest-customer-decision rule as canPersuade / the one-shot query.
+        AND COALESCE((
+          SELECT g.decision FROM followup_consent_grants g
+          WHERE g.customer_phone = c.customer_phone AND g.source = 'customer_reply'
+          ORDER BY datetime(g.decided_at) DESC, g.id DESC
+          LIMIT 1
+        ), '') <> 'decline'
+        AND q.direction = 'outbound' AND q.quoted_plan_id IS NOT NULL
+        AND q.created_at <= @silentSinceIso AND q.created_at > @windowExpiryIso
+        AND julianday(COALESCE(last_in.meta_sent_at, last_in.created_at)) > julianday(@windowExpiryIso)
+        -- The quote is still the newest message: the customer went silent right after it.
+        AND q.id = (SELECT MAX(id) FROM messages WHERE customer_phone = q.customer_phone)
+        AND (@allowlist = '[]' OR c.customer_phone IN (SELECT value FROM json_each(@allowlist)))
+        AND NOT EXISTS (
+          SELECT 1 FROM followup_subscription_events e
+          WHERE e.customer_phone = c.customer_phone AND e.event_kind = 'persuasion'
+            AND e.cycle_key = 'q:' || q.id AND e.attempts >= @maxAttempts
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM followup_subscription_events e
+          WHERE e.customer_phone = c.customer_phone
+            AND e.event_kind = 'persuasion'
+            AND e.status IN ('accepted', 'delivered', 'uncertain')
+            AND datetime(COALESCE(e.accepted_at, e.delivered_at, e.failed_at, e.updated_at)) > datetime(@cooldownSinceIso)
+        )
+      ORDER BY q.created_at ASC
+      LIMIT @limit
+    `).all({ ...input, allowlist: JSON.stringify(input.allowlist) }) as PersuasionCandidateRow[];
   }
 
   listRecurringCandidates(input: {
@@ -901,15 +961,20 @@ export class SqliteMessageRepo implements MessageRepository {
     return rows.map(row => ({ customerPhone: row.customer_phone, messageRowId: row.id, createdAt: row.created_at }));
   }
 
+  latestMessageId(phone: string): number | null {
+    const row = this.db.prepare('SELECT MAX(id) AS id FROM messages WHERE customer_phone = ?').get(phone) as { id: number | null };
+    return row.id;
+  }
+
   addMessage(msg: StoredMessage): void {
     // Repo reads env only to stamp the deployed app version onto bot-generated
     // (outbound) messages, so reports can trace which release produced a reply.
     // Centralized here to avoid threading env.APP_VERSION through every caller.
     const appVersion = msg.app_version ?? (msg.direction === 'outbound' ? env.APP_VERSION : null);
     this.db.prepare(
-      `INSERT OR IGNORE INTO messages (whatsapp_message_id, customer_phone, direction, message_type, body, created_at, raw_json, app_version, media_id, sender, llm_usage_id, reply_source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(msg.whatsapp_message_id ?? null, msg.customer_phone, msg.direction, msg.message_type, msg.body ?? null, msg.created_at, msg.raw_json ?? null, appVersion, msg.media_id ?? null, msg.sender ?? null, msg.llm_usage_id ?? null, msg.reply_source ?? null);
+      `INSERT OR IGNORE INTO messages (whatsapp_message_id, customer_phone, direction, message_type, body, created_at, raw_json, app_version, media_id, sender, llm_usage_id, reply_source, quoted_plan_id, meta_sent_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(msg.whatsapp_message_id ?? null, msg.customer_phone, msg.direction, msg.message_type, msg.body ?? null, msg.created_at, msg.raw_json ?? null, appVersion, msg.media_id ?? null, msg.sender ?? null, msg.llm_usage_id ?? null, msg.reply_source ?? null, msg.quoted_plan_id ?? null, msg.meta_sent_at ?? null);
   }
 
   getLastOutboundBody(phone: string): string | null {
@@ -995,6 +1060,14 @@ export class SqliteMessageRepo implements MessageRepository {
     return this.db.prepare(
       "SELECT body, created_at FROM messages WHERE customer_phone = ? AND direction = 'inbound' ORDER BY created_at DESC, id DESC LIMIT ?"
     ).all(phone, limit) as { body: string | null; created_at: string }[];
+  }
+
+  getServiceWindowAnchor(phone: string): string | null {
+    const row = this.db.prepare(`
+      SELECT MAX(COALESCE(meta_sent_at, created_at)) AS anchor FROM messages
+      WHERE customer_phone = ? AND direction = 'inbound'
+    `).get(phone) as { anchor: string | null };
+    return row.anchor;
   }
 
   getLastInboundAt(phone: string): string | null {
@@ -1433,7 +1506,7 @@ export class SqliteLlmRoutingRepo implements LlmRoutingRepository {
        FROM ai_usage WHERE ${window} AND latency_ms IS NOT NULL AND success = 1`
     ).all(...params) as Array<{ provider: string; model: string; purpose: string; latency_ms: number }>;
     const delivered = this.db.prepare(
-      `SELECT COALESCE(u.provider, 'legacy') AS provider, u.model AS model, COALESCE(u.purpose, 'reply') AS purpose, COUNT(*) AS n
+      `SELECT COALESCE(u.provider, 'legacy') AS provider, u.model AS model, COALESCE(u.purpose, 'reply') AS purpose, COUNT(DISTINCT u.id) AS n
        FROM messages m JOIN ai_usage u ON u.id = m.llm_usage_id
        WHERE m.direction = 'outbound' AND m.created_at >= ? AND (? IS NULL OR m.created_at < ?)
          AND m.customer_phone NOT IN (SELECT value FROM json_each(?))
@@ -1487,7 +1560,7 @@ export class SqliteLlmRoutingRepo implements LlmRoutingRepository {
          WHERE a.experiment_id = @experiment AND a.assigned_at >= @since AND (@until IS NULL OR a.assigned_at < @until)
            AND a.customer_phone NOT IN (SELECT value FROM json_each(@excluded))
        ), deliveries AS (
-         SELECT a.id, MIN(m.id) AS first_reply, SUM(CASE WHEN u.model_alias <> a.assigned_model THEN 1 ELSE 0 END) AS other_turns
+         SELECT a.id, MIN(m.id) AS first_reply, COUNT(DISTINCT CASE WHEN u.model_alias <> a.assigned_model THEN u.id END) AS other_turns
          FROM cohort a JOIN ai_usage u ON u.customer_phone = a.customer_phone AND u.experiment_id = a.experiment_id
          JOIN messages m ON m.llm_usage_id = u.id AND m.customer_phone = a.customer_phone
          WHERE u.purpose = 'reply' AND m.direction = 'outbound' AND m.created_at >= a.assigned_at AND m.created_at < a.ends_at
@@ -1536,7 +1609,7 @@ export class SqliteLlmRoutingRepo implements LlmRoutingRepository {
               SUM(CASE WHEN u.success = 1 THEN 0 ELSE 1 END) AS failures,
               SUM(CASE WHEN u.attempt_kind = 'fallback' THEN 1 ELSE 0 END) AS fallback_attempts,
               COALESCE(SUM(u.estimated_cost_usd), 0) AS cost_usd,
-              (SELECT COUNT(*) FROM messages m JOIN ai_usage d ON d.id = m.llm_usage_id
+              (SELECT COUNT(DISTINCT d.id) FROM messages m JOIN ai_usage d ON d.id = m.llm_usage_id
                  WHERE m.customer_phone = ? AND m.direction = 'outbound' AND COALESCE(d.provider, 'legacy') = COALESCE(u.provider, 'legacy')
                    AND d.model = u.model AND COALESCE(d.purpose, 'reply') = COALESCE(u.purpose, 'reply')) AS delivered,
               MIN(u.created_at) AS first_at, MAX(u.created_at) AS last_at
