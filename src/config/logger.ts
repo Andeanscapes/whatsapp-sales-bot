@@ -35,7 +35,7 @@ export function sanitizeSensitiveText(value: unknown): string {
   return sanitizeUrl(value)
     .replace(/(authorization\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+/gi, '$1[REDACTED]')
     .replace(/\b(bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
-    .replace(/\b(WHATSAPP_ACCESS_TOKEN|WHATSAPP_APP_SECRET|WHATSAPP_VERIFY_TOKEN|DEEPSEEK_API_KEY|TELEGRAM_BOT_TOKEN|ADMIN_SECRET|MERCADOPAGO_ACCESS_TOKEN|MERCADOPAGO_WEBHOOK_SECRET|META_CAPI_ACCESS_TOKEN)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]');
+    .replace(/\b(WHATSAPP_ACCESS_TOKEN|WHATSAPP_APP_SECRET|WHATSAPP_VERIFY_TOKEN|DEEPSEEK_API_KEY|OPENAI_API_KEY|TELEGRAM_BOT_TOKEN|ADMIN_SECRET|MERCADOPAGO_ACCESS_TOKEN|MERCADOPAGO_WEBHOOK_SECRET|META_CAPI_ACCESS_TOKEN|[A-Z][A-Z0-9_]*_API_KEY)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]');
 }
 
 function serializeRequest(value: unknown): Record<string, unknown> {
@@ -56,6 +56,7 @@ function serializeRequest(value: unknown): Record<string, unknown> {
 }
 
 const redactPaths = [
+  ...Object.values(env.LLM_REGISTRY.providers).flatMap(({ apiKeyEnv }) => apiKeyEnv ? [apiKeyEnv, `*.${apiKeyEnv}`] : []),
   'authorization',
   '*.authorization',
   'headers.authorization',
@@ -79,6 +80,12 @@ const redactPaths = [
   '*.WHATSAPP_APP_SECRET',
   'DEEPSEEK_API_KEY',
   '*.DEEPSEEK_API_KEY',
+  'OPENAI_API_KEY',
+  '*.OPENAI_API_KEY',
+  'openaiApiKey',
+  '*.openaiApiKey',
+  'LLM_CUSTOM_API_KEY',
+  '*.LLM_CUSTOM_API_KEY',
   'TELEGRAM_BOT_TOKEN',
   '*.TELEGRAM_BOT_TOKEN',
   'ADMIN_SECRET',

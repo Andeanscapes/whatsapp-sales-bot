@@ -86,7 +86,9 @@ function replyForTurn(turns: TurnRecord[], turn?: number): string[] {
 
 function evaluateCriterion(criterion: Criterion, turns: TurnRecord[]): CriterionResult {
   const replies = replyForTurn(turns, criterion.turn);
-  const replyText = replies.join('\n');
+  // Typographic apostrophes (I’m, isn’t) match the ASCII ones patterns are written with.
+  // Same length, so length rules are unaffected; forbidden patterns get stricter, never looser.
+  const replyText = replies.join('\n').replace(/[‘’ʼ]/g, "'");
 
   if (criterion.rule === 'reply_must_match') {
     const missing = (criterion.patterns ?? []).filter(p => !new RegExp(p, 'i').test(replyText));
@@ -102,7 +104,9 @@ function evaluateCriterion(criterion: Criterion, turns: TurnRecord[]): Criterion
     const turn = turns[(criterion.turn ?? turns.length) - 1];
     const output = turn?.processOutput;
     const flagKey = criterion.flag === 'sendOwnerImage' ? 'shouldSendOwnerImage' : criterion.flag!;
-    const actual = output?.[flagKey as keyof typeof output];
+    const actual = flagKey === 'hasQuotePhotos'
+      ? Boolean(output?.quotePhotos?.first && output.quotePhotos.second && output.quotePhotos.url)
+      : output?.[flagKey as keyof typeof output];
     const passed = criterion.rule === 'output_flag_equals'
       ? actual === criterion.expected
       : actual !== criterion.expected;
@@ -124,6 +128,13 @@ function evaluateCriterion(criterion: Criterion, turns: TurnRecord[]): Criterion
 
   if (criterion.rule === 'reply_length_at_most') {
     const max = criterion.expected as number;
+    const pair = criterion.turn === undefined ? undefined : turns[criterion.turn - 1]?.processOutput.quotePhotos;
+    if (pair) {
+      // Independent acceptance ceiling: increasing prompt guidance must not relax the gate.
+      const limit = Math.min(max, 300);
+      const lengths = [pair.first.length, pair.second.length];
+      return criterionResult(criterion, lengths.every(length => length <= limit), `captions=${lengths.join(',')} max=${limit}`);
+    }
     return criterionResult(criterion, replyText.length <= max, `length=${replyText.length} max=${max}`);
   }
 

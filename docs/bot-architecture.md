@@ -9,7 +9,7 @@ This project is a Node 24 + TypeScript WhatsApp sales bot for Andean Scapes. It 
 | Startup | `src/server.ts`, `src/app.ts` | Load data, migrate DB, build Fastify, start Telegram polling |
 | WhatsApp ingress | `src/routes/whatsapp-webhook.route.ts` | Verify Meta webhook, extract messages, dedupe, route to bridge/handoff/bot |
 | Customer chat brain | `src/services/response-engine.ts` | Main flow: guards, scoring, LLM, quote/handoff/media flags |
-| LLM reply | `src/services/deepseek-client.ts`, `src/services/llm/*` | Build prompt from skills, call DeepSeek, return plain-text reply |
+| LLM reply | `src/services/deepseek-client.ts`, `src/services/llm/*` | Build prompt from skills, route to DeepSeek / OpenAI (Luna, Terra) / any configured Chat Completions model via `llm-router.ts`, return plain-text reply. See `docs/llm-providers.md` |
 | Lead analysis | `src/services/lead-analyzer.ts` | Second DeepSeek call for intent/readiness/score delta |
 | Skills/data | `src/services/skill-loader.ts`, `src/services/dynamic-data-service.ts`, `src/services/product-registry.ts` | Validate brand/config JSON, fetch/validate/transform the dynamic product catalog, expose typed product facts |
 | Telegram/admin | `src/services/telegram-bot.ts`, `src/commands/*`, `src/services/bridge-service.ts` | Owner commands, alerts, human bridge to WhatsApp |
@@ -342,7 +342,14 @@ PRECIO`, with a fresh QUOTE LOCK); if the retry still misses, the turn sends the
 price state. `/payment` never re-sends a pending link whose plan, group, transport or
 amount no longer match the current quote: it marks it failed and creates a new one.
 
-`DeepSeekLlmClient` sends:
+`RoutedLlmClient` resolves a route
+(`llm-routing.ts`: provider budget > `/llmuse` override > sticky experiment arm > env
+default) and calls `runRoutedCompletion` (`llm-router.ts`), which owns failover, the
+circuit breaker and per-attempt metadata. Each attempt is one `ai_usage` row
+(`recordLlmAttempt`), and the delivered reply points at its generation through
+`messages.llm_usage_id`. Full runbook: `docs/llm-providers.md`.
+
+It sends:
 
 - System prompt.
 - Recent conversation history.
@@ -396,7 +403,7 @@ Bridge/handoff nuance:
 ## Follow-up / re-engagement
 
 Conversational replies stay natural-inbound only. Automated outbound is limited to
-three independently-gated paths, all in `src/services/followup-service.ts`. Each
+four independently-gated paths, all in `src/services/followup-service.ts`. Each
 requires a qualified lead — `collected_plan`, `collected_people`, **or** `price_given_at`
 (`QUALIFIED_FOR_FOLLOWUP_SQL` in `sqlite-repos.ts`) — and skips opted-out / booked /
 handed-off / bridged / referred leads.
@@ -404,7 +411,7 @@ handed-off / bridged / referred leads.
 `price_given_at` is in that gate because the two collected columns are written only from
 regex extraction of the **customer's** words (`qualification-engine.ts`) or from an LLM
 structured turn, and the plain-text reply path hardcodes `collected_fields` to all-null
-(`deepseek-llm-client.ts:39`). A lead entering on a transport-diagnosis entry segment
+(`routed-llm-client.ts`). A lead entering on a transport-diagnosis entry segment
 (e.g. C03) answers about the vehicle, asks "¿qué vale el plan?", and receives a real
 quote while `collected_plan` and `collected_people` both stay NULL. Without
 `price_given_at` the narrow gate silently dropped exactly the leads most worth
@@ -414,6 +421,7 @@ re-engaging.
 |---|---|---|---|---|
 | One-shot post-24h template | `ALLOW_FOLLOWUP_TEMPLATE` | `FOLLOWUP_HOURS_AFTER_INBOUND` (>= 24; prod uses 168) | approved template, no LLM | operator `/followupgrant` **OR** customer said "sí" |
 | Consent ask | `FOLLOWUP_CONSENT_ASK_ENABLED` | `FOLLOWUP_CONSENT_HOURS_AFTER_INBOUND` (max 23) | free-form, LLM-written | none needed (inside window) |
+| Post-quote persuasion | `FOLLOWUP_PERSUASION_ENABLED` | one hour from accepted quote, within Meta inbound window and Bogotá send hours, at least 6h before a pending consent ask is due | up to two independently captioned photos | none needed (inside window, before the consent ask); never while an ask is pending, after a decline or a revocation |
 | Recurring template | `FOLLOWUP_RECURRING_ENABLED` | gaps multiply by 3 from `FOLLOWUP_RECURRING_INTERVAL_MONTHS`, plus the independent `FOLLOWUP_RECURRING_MIN_SILENCE_HOURS` dormancy floor, capped by `FOLLOWUP_MAX_RECURRING_SENDS` | approved template, no LLM | customer said "sí" |
 
 **A one-shot anchors the next recurring send:** `listRecurringCandidates` uses the later of the newest one-shot (`pending`/`sent`/`uncertain`, after `activated_at`) and the newest recurring send as `last_send_at`, so a recurring template is due one interval after the one-shot rather than in the same tick. `processRecurring` releases its claim if a one-shot newer than that anchor appears after the scan.
@@ -425,7 +433,7 @@ floor (below it free-form is still allowed and cheaper), not the schedule —
 production waits a week, which keeps this reactivation attempt from landing the day
 after the 23h consent ask.
 
-The consent ask is the only outbound whose text the model writes
+The model writes both persuasion captions and the consent ask
 (`assembleSystemPrompt({ proactiveMode: 'consent_ask' })` +
 `whatsapp-sales.skill.md` §PERMISO-SEGUIMIENTO); the engine only validates the draft
 and strips `[[FOLLOWUP_CONSENT]]`. The yes/no reply is classified in
@@ -450,11 +458,11 @@ consent-answer turn freezes `lead_score` and skips `setLeadIntent`
 (`response-engine.ts`), so buying signals in that message are scored on the next turn.
 
 Wiring:
-- `src/services/followup-service.ts`: scheduler + eligibility + dispatch for all three paths.
+- `src/services/followup-service.ts`: scheduler + eligibility + dispatch for all four paths.
 - `src/services/followup-consent.ts`: I/O-free classification, validation and cycle-key/interval maths.
 - `src/db/repositories/sqlite-repos.ts`: `SqliteFollowupConsentRepo`, `SqliteFollowupEventRepo`, `SqliteFollowupSubscriptionRepo`, `SqliteFollowupSubscriptionEventRepo`.
 - Tables: `followup_consent`, `followup_events`, `followup_subscriptions`, `followup_subscription_events`.
-- Telegram: `/followupgrant <phone>`, `/followuprevoke <phone>`, `/followupstatus <phone>`,
+- Telegram: `/followupgrant <phone> confirm` (only with documented customer permission), `/followuprevoke <phone>`, `/followupstatus <phone>`,
   `/followupdigest [hoy|ayer]`.
 
 ### Operator digest (`followup-digest.ts`)
@@ -1063,6 +1071,14 @@ Used by `telegram-bot.ts` and `alert-service.ts`:
 - Long polling via `getUpdates`.
 - Send messages/photos/voice.
 - Download Telegram files for bridge media.
+
+Team alerts survive a Telegram outage: `sendAlert` retries once in-turn on a transient
+failure, then queues the alert in `owner_alert_outbox`. `startAlertRetryLoop`
+(`reliability-monitor.ts`, every 30s and at boot) retries each queued alert every minute
+for 24h with an "⏰ Alerta retrasada" prefix, and pages any `human_pending` lead that has
+no alert sent or queued. `/status` shows alerts still retrying or abandoned.
+Leads that entered `human_pending` before 2026-12-16 have no `human_pending_at` and are
+not covered by the safety net; check them with `/bookcandidates` or `/lead`.
 
 ### DeepSeek API
 

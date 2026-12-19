@@ -654,6 +654,24 @@ export function isFollowupPermissionQuestion(text: string): boolean {
     || LEGACY_FOLLOWUP_ASK.test(normalize(splitAtQuestion(text).question));
 }
 
+/**
+ * A generic permission to send news does not cover promotional plan photos. Callers
+ * pass a draft `validateConsentAsk` already accepted as a permission ask, so this only
+ * checks that its closing sentence (the one holding the `?`) offers the brand's plan
+ * photos: "Si te sirve, ¿te escribo con novedades y fotos de los planes de <marca>?".
+ */
+export function offersPlanPhotos(text: string, brand: string): boolean {
+  const end = text.indexOf('?');
+  if (end < 0 || !brand) return false;
+  const head = text.slice(0, end);
+  const sentence = normalize(head.slice(Math.max(head.lastIndexOf('.'), head.lastIndexOf('!'), head.lastIndexOf('\n')) + 1));
+  return normalize(text).includes(normalize(brand))
+    && /\b(?:fotos?|imagenes|photos?|pictures?|images?)\b/.test(sentence)
+    && /\b(?:planes?|plan|plans|tours?|experiencias?|experiences?|salidas?|trips?)\b/.test(sentence)
+    && /\b(?:escrib|avis|envi|mand|compart|send|share|messag|writ|text)/.test(sentence)
+    && !/\b(?:no|not|never|stop|dejar|sin|without)\b/.test(sentence);
+}
+
 const LEGACY_FOLLOWUP_ASK = /\b(?:te gustaria|quieres) que te (?:avise|escriba|contacte)\b/;
 
 /**

@@ -3,7 +3,7 @@ import { env } from '../config/env.js';
 import Database from 'better-sqlite3';
 import { migrate } from '../db/migrate.js';
 import { createRepositories } from '../db/repositories/index.js';
-import { galleryMediaId, galleryMediaIdFromUrl, hasShownLlmGallery, markLlmGalleryShown, releaseImageReservation, remainingGalleryImageBudget, REQUESTED_GALLERY_MEDIA_ID_PREFIX, reserveImageSend, reserveRequestedGalleryImageSend, selectBalancedByCategory, selectEligibleGalleryImages, selectGalleryImages } from '../services/media-service.js';
+import { followupGalleryMediaId, galleryMediaId, galleryMediaIdFromUrl, hasShownLlmGallery, markLlmGalleryShown, releaseImageReservation, remainingGalleryImageBudget, REQUESTED_GALLERY_MEDIA_ID_PREFIX, reserveImageSend, reserveRequestedGalleryImageSend, selectBalancedByCategory, selectEligibleGalleryImages, selectGalleryImages } from '../services/media-service.js';
 
 const originalCap = env.MAX_GALLERY_IMAGES_PER_SEND;
 const gallery = Array.from({ length: 12 }, (_, index) => ({
@@ -205,6 +205,21 @@ describe('selectBalancedByCategory', () => {
     expect(selected).toHaveLength(5);
     expect(new Set(selected.map(image => image.url)).size).toBe(5);
     expect(selected.every(image => image.type === 'hotel')).toBe(true);
+    db.close();
+  });
+
+  it('prefers photos the follow-up did not just send, and still repeats them when needed', () => {
+    const db = new Database(':memory:');
+    migrate(db);
+    const repos = createRepositories(db);
+    const phone = '573001112255';
+    const images = gallery.slice(0, 3).map(image => ({ ...image, type: 'mine', experienceId: 'test', siteId: 'test' }));
+    images.slice(0, 2).forEach(image => repos.mediaSend.recordSend(phone, followupGalleryMediaId(image)));
+
+    expect(selectBalancedByCategory(repos, phone, images, [{ siteId: 'test', type: 'mine' }], 1))
+      .toEqual([images[2]]);
+    expect(selectBalancedByCategory(repos, phone, images, [{ siteId: 'test', type: 'mine' }], 3))
+      .toHaveLength(3);
     db.close();
   });
 

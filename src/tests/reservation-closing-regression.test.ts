@@ -24,8 +24,8 @@ const { mockCreatePreference } = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock('../services/llm/deepseek-llm-client.js', () => ({
-  DeepSeekLlmClient: vi.fn().mockImplementation(function () {
+vi.mock('../services/llm/routed-llm-client.js', () => ({
+  RoutedLlmClient: vi.fn().mockImplementation(function () {
     return { complete: mockComplete };
   }),
 }));

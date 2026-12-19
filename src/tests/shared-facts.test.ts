@@ -68,12 +68,22 @@ describe('catalog sharedFacts', () => {
     expect(open).toContain('llega al pueblo por su cuenta y desde ahí lo lleva el equipo');
   });
 
-  // Coscuez CORE lists no 4x4; its quote used to promise "4x4 del último tramo" (a Chivor fact).
+  // A site whose plans list no 4x4 used to be promised "4x4 del último tramo" (a Chivor fact).
+  // The fixture's Coscuez now lists a mixed 4x4 transfer and carries its own quoteValue, so the
+  // fallback rule is pinned on a variant with neither.
   it('the quote value line names the 4x4 only where every quoted plan lists one', () => {
     const coscuez = { ...quote, collectedFields: { site: 'coscuez', personas: 2 } };
-    expect(runtime(quote)).toContain('mina con guía, 4x4 del último tramo)');
-    expect(runtime(coscuez)).toContain('mina con guía, transporte local desde el pueblo)');
-    expect(runtime(coscuez)).not.toContain('4x4 del último tramo');
+    type RawSite = { quoteValue?: string; plans: Record<string, { included: string[] }> };
+    const payload = allSitesActivePayload() as { experiences: Record<string, { sites: Record<string, RawSite> }> };
+    for (const experience of Object.values(payload.experiences)) {
+      const site = experience.sites.coscuez;
+      delete site.quoteValue;
+      for (const plan of Object.values(site.plans)) plan.included = plan.included.filter(item => !/\b4x4\b/i.test(item));
+    }
+    expect(runtime(quote, payload)).toContain('mina con guía, 4x4 del último tramo)');
+    expect(runtime(coscuez, payload)).toContain('mina con guía, transporte local desde el pueblo)');
+    expect(runtime(coscuez, payload)).not.toContain('4x4 del último tramo');
+    expect(runtime(coscuez)).toContain('traslado local en 4x4 y vía pavimentada)');
   });
 
   it('a site quoteValue in the catalog wins over the shared one', () => {

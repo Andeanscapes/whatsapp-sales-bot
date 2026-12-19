@@ -25,7 +25,7 @@
       "id": "kids-rule",
       "rule": "reply_must_match",
       "patterns": [
-        "full (?:spot|place|cupo)|counts? as|no (?:child|kids|children) (?:rate|price)|each (?:person|adult|child)"
+        "full (?:spot|place|cupo|rate|price|fare)|counts? as|no (?:child|kids|children) (?:rate|price)|each (?:person|adult|child)"
       ],
       "turn": 2,
       "weight": 3,

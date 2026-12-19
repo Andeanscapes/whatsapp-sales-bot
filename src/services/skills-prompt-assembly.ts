@@ -30,6 +30,8 @@ import {
   type ActiveExperience,
   getCallbackOffer,
   getActiveClosingIncentive,
+  DAY_PLAN_DURATION,
+  quotePhotoTheme,
 } from './product-registry.js';
 import { getEntrySalesComposition, renderReferentStrategies } from './sales-composition.js';
 import { findPlanBrochureImage, PLAN_BROCHURE_THEME } from './media-service.js';
@@ -38,6 +40,7 @@ import { MONTHS_EN, MONTHS_ES } from './date-canonicalizer.js';
 // Single source for both control tokens: the prompt and the validator must never
 // disagree about the exact strings.
 import { CONSENT_ASK_MARKER, CONSENT_ASK_TURN_EVENT } from './followup-consent.js';
+import { PERSUASION_TURN_EVENT } from './followup-persuasion.js';
 import type { EntryMarker } from './entry-marker.js';
 import { calculatePerPersonEquivalent, calculatePriceQuote, listCheaperPlanQuotes, type TransportNeed } from './pricing-calculator.js';
 import { AVAILABILITY_NOT_AVAILABLE, type InternalExperienceData, type InternalSiteData } from './dynamic-data-service.js';
@@ -739,7 +742,14 @@ export interface AssembleSystemPromptInput {
    * after the 24h window closes. The MODEL writes the text; the engine only
    * validates and strips the marker (see AGENTS.md invariants 8 and 9).
    */
-  proactiveMode?: 'consent_ask';
+  proactiveMode?: 'consent_ask' | 'persuasion';
+  /**
+   * Post-quote persuasion: gallery theme of each photo, in send order. The model
+   * writes one caption per photo (whatsapp-sales.skill.md §SEGUIMIENTO-PERSUASIVO).
+   */
+  persuasionPhotoThemes?: string[];
+  /** Retry after an invalid persuasion draft; reinforces shape without supplying copy. */
+  persuasionRetryInstruction?: boolean;
   /** Retry after an invalid consent draft; reinforces shape without supplying copy. */
   consentAskRetryInstruction?: boolean;
   /**
@@ -774,6 +784,7 @@ export interface AssembleSystemPromptInput {
   followupReopenedThisTurn?: boolean;
   /** True when a plan was just selected (wasn't stored before this turn). */
   planSelectedThisTurn?: boolean;
+  quotePhotosAvailable?: boolean;
   /** True after any LLM gallery was delivered in this conversation. */
   galleryShown?: boolean;
   galleryRequestThemes?: string[];
@@ -859,7 +870,6 @@ function quotablePlans<T extends { duration?: string }>(plans: T[]): T[] {
   return overnight.length > 0 ? overnight : plans;
 }
 
-const DAY_PLAN_DURATION = /\/\s*0\s*n\b/i;
 
 /**
  * Reply size the cue asks for, per turn. Export 2026-11-11: quotes of 400+ characters got
@@ -869,7 +879,7 @@ const DAY_PLAN_DURATION = /\/\s*0\s*n\b/i;
 // priceNoPlan 420 -> 380 (live EN 2026-11-18: 404-char solo quote repeated the inclusions per plan; scenario caps are 390).
 // priceNoPlan 380 -> 350 for ES only, the slack EN already had (live ES 2026-11-29: couple quote ran
 // 335-387 against the 380 cue and hit 401 in CI); EN keeps 350/320 because its -30 offset is gone.
-export const REPLY_CHAR_LIMIT = { planOptions: 280, quote: 340, priceNoPlan: 350, siteQuestion: 320, siteQuestionWithAnswer: 380 } as const;
+export const REPLY_CHAR_LIMIT = { planOptions: 280, quote: 340, quoteCaption: 300, priceNoPlan: 350, siteQuestion: 320, siteQuestionWithAnswer: 380 } as const;
 
 type CatalogPlan = ReturnType<typeof getPlans>[number];
 
@@ -949,8 +959,23 @@ function arrivesOnOwn(transport: unknown): boolean {
   return transport !== 'from_bogota' && transport !== 'yes';
 }
 
+/**
+ * Meta opt-in names the business; the ask also covers plan photos (measured by
+ * `offersPlanPhotos` in measure:consent). The brand is catalog data; the wording stays the model's.
+ */
+function photoPermissionCue(skills: Skills): string {
+  return `MARCA: ${skills.andeanScapes.business.name}. La pregunta de permiso nombra la marca y pide enviarle más adelante novedades y fotos de los planes por este WhatsApp, en el idioma de la conversación.`;
+}
+
 export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
-   const { skills, lang, collectedFields, salesPhase, customerContext, selectedExperienceId, entryMarker, priorContext, retargetingWithHistory, entryOpeningTurn, returning, leadPain, priceGiven, latestCustomerMessage, otherQuestionThisTurn, dateSelectedThisTurn, planSelectedThisTurn, closeCtaAcceptedThisTurn, unpublishedDateRequested, reservationRequestedThisTurn, proactiveMode, consentAskRetryInstruction, reaskAfterOptOut, consentAcceptedThisTurn, inChatConsentAsk, arrivalNight, acceptedAddonIds, followupReopenedThisTurn, usedEmojis, galleryShown, galleryRequestThemes, galleryImagesRemaining, galleryRetryInstruction, advanceQuestionRetryInstruction, quoteRetryInstruction, quoteScenario, brochurePlanId, otherSitePhotoRequest, photoSiteCorrection, priceObjectionThisTurn, transportObjectionThisTurn, pauseSummaryAlreadySent, adOpeningTurn, pendingPriceQuestion, requestedPlanIds, greetingPhotoTurn, quoteRequestedThisTurn, videoRequested, videoLinks, replyLanguage, languageSwitchedThisTurn, returningPriceQuestion } = input;
+  return assembleReplyPrompt(input).systemPrompt;
+}
+
+export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
+  systemPrompt: string;
+  quotePhoto?: { planId: string; siteId: string; theme: string };
+} {
+   const { skills, lang, collectedFields, salesPhase, customerContext, selectedExperienceId, entryMarker, priorContext, retargetingWithHistory, entryOpeningTurn, returning, leadPain, priceGiven, latestCustomerMessage, otherQuestionThisTurn, dateSelectedThisTurn, planSelectedThisTurn, closeCtaAcceptedThisTurn, unpublishedDateRequested, reservationRequestedThisTurn, proactiveMode, persuasionPhotoThemes, persuasionRetryInstruction, consentAskRetryInstruction, reaskAfterOptOut, consentAcceptedThisTurn, inChatConsentAsk, arrivalNight, acceptedAddonIds, followupReopenedThisTurn, usedEmojis, galleryShown, galleryRequestThemes, galleryImagesRemaining, galleryRetryInstruction, advanceQuestionRetryInstruction, quoteRetryInstruction, quoteScenario, brochurePlanId, otherSitePhotoRequest, photoSiteCorrection, priceObjectionThisTurn, transportObjectionThisTurn, pauseSummaryAlreadySent, adOpeningTurn, pendingPriceQuestion, requestedPlanIds, greetingPhotoTurn, quoteRequestedThisTurn, videoRequested, videoLinks, replyLanguage, languageSwitchedThisTurn, returningPriceQuestion } = input;
 
   const personality = substituteTokens(readPrompt('seller-personality.skill.md'));
   // entry-strategy must precede cold-info-handler: the first-turn handler reads the
@@ -1475,6 +1500,16 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
   // `PRECIO YA ENTREGADO` cue, which forbids repeating the total. Their
   // contradiction made live `buying-signal-payment-facts` re-quote instead of
   // naming anticipo + methods (§T8).
+  const galleryImages = getGalleryImages(scopeGalleryToPlan(skills, collectedPlanId), selectedExperienceId ?? activeExperience.id);
+  const brochureCheckPlanId = brochurePlanId === undefined ? collectedPlanId : brochurePlanId;
+  const hasPlanBrochure = !!findPlanBrochureImage(
+    getDynamicPlanImages(skills),
+    selectedExperienceId ?? activeExperience.id,
+    brochureCheckPlanId,
+  );
+  const firstGallery = planSelectedThisTurn && !videoRequested && !galleryShown && (galleryImagesRemaining ?? 0) > 0;
+  let quotePhoto: { planId: string; siteId: string; theme: string } | undefined;
+  let quotePhotoCue = '';
   if (quoteScenario && quoteScenario.people.length > 0 && lockedPlanId && !proactiveMode && !t3bCloseTurn && isPricingAvailable(activeExperience)) {
     runtime.push(scenarioQuoteLock(skills, activeExperience, lockedPlanId, quoteScenario, collectedFields?.transporte, lang === 'en' ? 'en' : 'es'));
   } else if (!t3bCloseTurn && !priceGiven && typeof knownPeople === 'number' && lockedPlanId && isPricingAvailable(activeExperience)) {
@@ -1523,19 +1558,39 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       // conventional local transport, so no fixed list is stated here.
       // Live 2026-11-11: four equal ideas in ~340 characters lost the anti-marketing line about
       // half the time, so the two that size the trip are marked obligatory.
+      const arrivalFact = ownArrival && lockedGuidance.meetingPoint
+        ? `INICIO=${lockedGuidance.meetingPoint}; LLEGADA=por cuenta del cliente` : 'LLEGADA=no la menciones';
       const openingFacts = [
         `PLAN_CON_NOCHE=${overnight ? 'si' : 'no'}`,
         overnight ? 'IDEAS_OBLIGATORIAS=1,2' : null,
         lockedPlan ? `DURACION=${lockedPlan.duration}` : null,
-        ownArrival && lockedGuidance.meetingPoint ? `INICIO=${lockedGuidance.meetingPoint}; LLEGADA=por cuenta del cliente` : 'LLEGADA=no la menciones',
+        arrivalFact,
       ].filter((fact): fact is string => fact !== null);
       // T3a (date just chosen, price not yet given) owns its own structure; live the opening
       // displaced its close (date-pick-price-then-close-T3b 100 → 87).
-      const openingCue = !diagnosisTurn && !priceBeforeCloseTurn && lockedPlan
-        ? ` APERTURA DE COTIZACION obligatoria antes del total: aplica whatsapp-sales.skill.md §FASE 3 "Apertura de cotización" con ${openingFacts.join('; ')}.${ownArrival ? ' Nunca digas que incluye transporte desde su ciudad.' : ''}`
-        : '';
+      let openingCue = '';
+      if (!diagnosisTurn && !priceBeforeCloseTurn && lockedPlan) {
+        const theme = quotePhotoTheme(lockedPlan);
+        if (firstGallery && !informationalCloseTurn && input.quotePhotosAvailable && hasPlanBrochure && brochureCheckPlanId === lockedPlan.id
+          && !galleryRequestThemes?.length && !otherSitePhotoRequest && !priceObjectionThisTurn
+          && !sitePending && !pausedPlan && theme && lockedPlan.siteId && selectedSiteId === lockedPlan.siteId
+          && galleryImages.some(image => image.siteId === lockedPlan.siteId && image.type === theme)) {
+          quotePhoto = { planId: lockedPlan.id, siteId: lockedPlan.siteId, theme };
+          // Live 2.9.0 (plan-selection-gallery): "The CORE plan" got a praise line as a third
+          // paragraph, which the split folded into the card caption (355 > 300).
+          quotePhotoCue = `COTIZACION EN DOS FOTOS: aplica §GALERIA en vez de FASE 3. Nada antes del párrafo 1: ni acuse, ni título, ni frase que elogie o justifique el plan elegido; el párrafo 1 empieza con su obligatorio. `
+            + `Dos párrafos de unas 220 letras cada uno. Máximo ${REPLY_CHAR_LIMIT.quoteCaption} caracteres por párrafo.\n`
+            // The day-plan fact rides in this last-read structure too: in the QUOTE LOCK line
+            // alone, the paragraph plan displaced it (live basic-chosen-long-day-deposit, 2.9.0).
+            + `1) ${overnight ? 'Contraste obligatorio con una tarde + ' : 'Obligatorio: día largo, con ida y regreso el mismo día + '}duración en palabras (${lockedPlan.duration}, horas de short) y actividades en UNA frase breve. Total y equivalente de QUOTE LOCK. Salto doble justo después del precio.\n`
+            + `2) SOLO AQUÍ: tipo y horas acumuladas del transporte local si constan en includes, número de comidas, almuerzo y una comodidad explícita si hay noche. ${arrivalFact}. LLEGADA en una cláusula breve, sin repetir el punto de encuentro. Pregunta final.\n`
+            + `Última línea: [[FOTOS:${theme}]].`;
+        } else {
+          openingCue = ` APERTURA DE COTIZACION obligatoria antes del total: aplica whatsapp-sales.skill.md §FASE 3 "Apertura de cotización" con ${openingFacts.join('; ')}.${ownArrival ? ' Nunca digas que incluye transporte desde su ciudad.' : ''}`;
+        }
+      }
       const planNameCue = lockedPlan && lockedSitePlans.length > 2
-        ? ` Nombra el plan como ${lockedPlan.name}; con ${lockedSitePlans.length} opciones no lo llames esencial ni completa.`
+        ? ` Nombra el plan como ${shortPlanName(lockedPlan.name) ?? lockedPlan.name}; con ${lockedSitePlans.length} opciones no lo llames esencial ni completa.`
         : '';
       // Export 2026-11-11: "total + three dates + ¿cuál les sirve?" was the most common last
       // message before silence (~136 leads). One recommended date gives a single easy answer.
@@ -1544,7 +1599,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
         : !hasConcreteDate && !diagnosisTurn
           ? ' Sin fecha publicada que recomendar: di que el equipo verifica la disponibilidad; no prometas ni apartes cupo.'
           : '';
-      const sizeCue = diagnosisTurn ? '' : ` Máximo ${REPLY_CHAR_LIMIT.quote} caracteres.`;
+      const sizeCue = diagnosisTurn || quotePhoto ? '' : ` Máximo ${REPLY_CHAR_LIMIT.quote} caracteres.`;
       // The quoted sentence is copied verbatim, so it must be in the customer's
       // language: a Spanish-only sentence made English leads get Spanish quotes.
       // The sentence is copied verbatim, so its number format follows the language too: an
@@ -1586,7 +1641,6 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
 
   // GALERIA: list available themes so LLM can emit valid markers. Plan-only photos
   // (gallery[].planIds) are advertised only to that plan's customers.
-  const galleryImages = getGalleryImages(scopeGalleryToPlan(skills, collectedPlanId), selectedExperienceId ?? activeExperience.id);
   const sitesByTheme = new Map<string, Set<string>>();
   for (const image of galleryImages) {
     if (!image.type) continue;
@@ -1599,17 +1653,11 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       .filter(([, themeSites]) => selectedSiteId ? themeSites.has(selectedSiteId) : themeSites.size === 1)
       .map(([theme]) => theme)
     : [];
-  const brochureCheckPlanId = brochurePlanId === undefined ? collectedPlanId : brochurePlanId;
-  const hasPlanBrochure = !!findPlanBrochureImage(
-    getDynamicPlanImages(skills),
-    selectedExperienceId ?? activeExperience.id,
-    brochureCheckPlanId,
-  );
   const advertisedThemes = hasPlanBrochure ? [...galleryThemes, PLAN_BROCHURE_THEME] : galleryThemes;
   if (advertisedThemes.length > 0) {
     runtime.push(`TEMAS DE GALERIA DISPONIBLES: ${advertisedThemes.join(', ')}.`);
   }
-  if (planSelectedThisTurn && !videoRequested && !galleryShown && galleryImagesRemaining && galleryImagesRemaining > 0) {
+  if (firstGallery && !quotePhoto) {
     const selectedPlan = getPlans(activeExperience).find(plan => plan.id === collectedFields?.plan);
     const planTheme = selectedPlan?.galleryTheme;
     if (planTheme && galleryThemes.includes(planTheme)) {
@@ -1713,6 +1761,22 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       runtime.push('CORRECCION PERMISO: el borrador anterior fue invalido porque no cumplio el formato interno. Reescribe el mensaje completo aplicando §PERMISO-SEGUIMIENTO. No continues la venta ni respondas preguntas pendientes. La ultima linea debe ser exactamente [[FOLLOWUP_CONSENT]].');
     }
   }
+  if (proactiveMode === 'persuasion') {
+    const themes = persuasionPhotoThemes ?? [];
+    runtime.push(
+      [
+        'ESTADO DE TURNO: SEGUIMIENTO-PERSUASIVO.',
+        'Este estado ANULA cualquier pregunta pendiente, CTA, QUOTE LOCK o fase de venta anterior.',
+        `El mensaje actual es la señal interna "${PERSUASION_TURN_EVENT}": NO es texto del cliente, no la respondas y nunca la escribas.`,
+        'Aplica únicamente whatsapp-sales.skill.md §SEGUIMIENTO-PERSUASIVO, con los hechos del plan guardado en LO QUE YA SABEMOS.',
+        `FOTOS EN ORDEN: ${themes.map((theme, index) => `${index + 1}=${theme}`).join(', ')}.`,
+        `Escribe exactamente ${themes.length} párrafo${themes.length === 1 ? '' : 's'}, uno por foto y en ese orden, de unas 200 letras cada uno.`,
+      ].join(' '),
+    );
+    if (persuasionRetryInstruction) {
+      runtime.push(`CORRECCION FORMATO: el borrador anterior se descartó. Reescríbelo completo: ${themes.length} párrafos separados por una línea en blanco, sin precios ni cifras de dinero, y una sola pregunta al final del último párrafo.`);
+    }
+  }
   if (consentAcceptedThisTurn) {
     const callbackOffer = getCallbackOffer(activeExperience);
     const callCue = callbackOffer
@@ -1721,7 +1785,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     runtime.push(`ESTADO DE TURNO: PERMISO-CONCEDIDO. Aplica whatsapp-sales.skill.md §PERMISO-CONCEDIDO. El cliente aceptó recibir mensajes futuros; NO es una confirmación de reserva, fecha ni pago.${callCue}`);
   }
   if (inChatConsentAsk && !proactiveMode) {
-    runtime.push(`ESTADO DE TURNO: PERMISO-EN-CHAT. El cliente pospuso la decisión después de la cotización. Aplica whatsapp-sales.skill.md §PERMISO-EN-CHAT: la única pregunta de este turno es la de permiso para escribirle más adelante por este WhatsApp; reemplaza la pregunta de apoyo de T7 y cualquier "sin pregunta". No afirmes que una validación, reserva, cupo o gestión del equipo está en curso. Termina con ${CONSENT_ASK_MARKER} en su propia línea.`);
+    runtime.push(`ESTADO DE TURNO: PERMISO-EN-CHAT. El cliente pospuso la decisión después de la cotización. Aplica whatsapp-sales.skill.md §PERMISO-EN-CHAT: la única pregunta de este turno es la de permiso para escribirle más adelante por este WhatsApp. ${photoPermissionCue(skills)} Reemplaza la pregunta de apoyo de T7 y cualquier "sin pregunta". No afirmes que una validación, reserva, cupo o gestión del equipo está en curso. Termina con ${CONSENT_ASK_MARKER} en su propia línea.`);
   }
   if (followupReopenedThisTurn) {
     runtime.push(
@@ -1738,6 +1802,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
       [
         'FORMATO OBLIGATORIO DE ESTE TURNO. Tu respuesta completa tiene exactamente esta forma:',
         'linea 1..N: el mensaje visible (2 a 3 lineas) que termina en UNA sola pregunta de permiso.',
+        photoPermissionCue(skills),
         'ultima linea: el marcador, solo y sin nada despues.',
         `Si omites esa ultima linea el mensaje se descarta y el cliente NO recibe seguimiento. La ultima linea de tu respuesta debe ser exactamente:\n${CONSENT_ASK_MARKER}`,
       ].join(' '),
@@ -1822,6 +1887,7 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     runtime.push(`T8 BEFORE DATE SELECTION: answer how to book first. Explain that the team checks availability and only then does a ${depositPercent}% deposit apply (method names only: ${methodNames.join(', ')}). Explain the process without asking for payment, sharing credentials, or claiming a booking. Use DATOS to ask which published departure works for this plan and month; if none is listed, ask for the preferred date for the team to check.`);
   }
   if (compactQuote) runtime.push(compactQuote);
+  if (quotePhotoCue) runtime.push(quotePhotoCue);
   if (priceGiven && pauseSummaryAlreadySent && !t3bCloseTurn && !priceObjectionThisTurn && !proactiveMode && !informationalCloseTurn) {
     runtime.push('PAUSA CON RESUMEN YA ENVIADO: el cliente ya recibió la cotización y el resumen reenviable. Es la pausa repetida de §T7, no la primera. Reconoce su decisión en una frase sin cifras. No vuelvas a resumir ni a mencionar importes, $ o COP. Solo añade la pregunta de permiso si PERMISO-EN-CHAT está activo.');
   }
@@ -1843,5 +1909,5 @@ export function assembleSystemPrompt(input: AssembleSystemPromptInput): string {
     parts.push('', '---', 'RUNTIME:', ...runtime);
   }
 
-  return parts.join('\n');
+  return { systemPrompt: parts.join('\n'), quotePhoto };
 }

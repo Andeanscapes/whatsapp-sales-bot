@@ -243,9 +243,49 @@ describe('catalog quote contract', () => {
       expect(plan.included.join(' ')).toMatch(plan.duration === '1D/0N' ? /2 comidas/ : /4 comidas/);
       expect(`${plan.shortDescription} ${plan.benefits ?? ''}`).not.toMatch(/intens|tranquil|accesible|calma/i);
     }
-    // Chivor overnight plans have four meals; "3 comidas" is Coscuez CORE (1 desayuno, 1 cena, 1 almuerzo).
     expect(plans.flatMap(plan => plan.included).join(' ')).not.toMatch(/3 comidas/);
     expect(prompt).toMatch(/tiempo subterraneo varia/i);
+  });
+
+  // Owner 2026-12-18: total time is elapsed experience (pickup to return), not mine time, and
+  // each destination keeps its own meals, lodging and transport.
+  it('states owner-confirmed totals and keeps each destination on its own facts (CI catalog)', () => {
+    const plans = getActiveExperience(loadSkills()).plans;
+    const byId = (id: string) => {
+      const plan = plans.find(candidate => candidate.id === id);
+      if (!plan) throw new Error(`missing plan ${id}`);
+      return plan;
+    };
+    expect(byId('basic_1d_chivor').shortDescription).toMatch(/~8h de experiencia/);
+    expect(byId('core_2d1n_chivor').shortDescription).toMatch(/~30h de experiencia/);
+    expect(byId('prime_2d1n_chivor').shortDescription).toMatch(/~35h de experiencia/);
+    for (const plan of plans.filter(candidate => candidate.siteId === 'chivor')) {
+      expect(plan.included.join(' ')).toMatch(/4x4[^,]*~2h acumuladas/);
+    }
+    expect(byId('basic_1d_coscuez').included).toContain('2 comidas: desayuno y almuerzo');
+    expect(byId('core_2d1n_coscuez').included).toContain('4 comidas: desayuno, almuerzo, cena y desayuno del dia 2');
+    expect(byId('prime_2d1n_coscuez').included).toContain('5 comidas: desayuno, almuerzo, cena, desayuno y almuerzo final antes de regresar');
+  });
+
+  it.each(['es', 'en'] as const)('keeps Coscuez timing, transport and lodging consistent across catalog and runtime (%s)', lang => {
+    const prompt = assembleSystemPrompt({ skills: loadSkills(), lang, collectedFields: { site: 'coscuez', personas: 2 } });
+    const catalog = prompt.split(' / SITE coscuez')[1]?.split('## DATOS DEL NEGOCIO')[0] ?? '';
+    const rules = prompt.split('SITE coscuez:')[1]?.split('\nRUNTIME:')[0] ?? '';
+    expect(`${catalog}\n${rules}`).not.toMatch(/transporte local convencional|despues del mediodia|Hacienda El Recuerdo/i);
+    expect(rules).toContain('traslado local mixto');
+    expect(prompt).toMatch(/HOST_SITE: Hacienda El Recuerdo;.*Ducha con agua caliente.*Vista a las montanas/);
+
+    for (const [id, hours] of [['basic_1d_coscuez', 6], ['core_2d1n_coscuez', 24], ['prime_2d1n_coscuez', 35]] as const) {
+      const plan = catalog.split(`- ${id}:`)[1]?.split(/\n- |\n\n/)[0] ?? '';
+      expect(plan).toContain(`~${hours}h de experiencia`);
+      expect(plan).toContain('~2h, mixto: 4x4 y via pavimentada');
+      expect(plan).not.toMatch(/hacienda|cabalgata/i);
+      if (id === 'basic_1d_coscuez') expect(plan).not.toContain('piscina');
+      else expect(plan).toContain('bano privado, agua caliente, WiFi y piscina');
+      if (id === 'prime_2d1n_coscuez') {
+        expect(plan).toMatch(/Fura y Tena \(~2h\).*cacao \(~2h\).*Almuerzo \(~1h\)/);
+      } else expect(plan).not.toContain('cacao');
+    }
   });
 });
 

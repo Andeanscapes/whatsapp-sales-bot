@@ -56,6 +56,11 @@ function seedCustomer(phone: string, messageId: string): void {
   repos.identityAlias.record(`CO.${phone}`, phone);
   repos.webhookQuarantine.insert({ sender: phone, reason: 'unparsable_message', fields: null, rawJson: '{}' });
   repos.metaConversionEvents.claim(phone, 'QualifiedLead', null);
+  repos.llm.createAssignment({
+    experimentId: 'sales-test', customerPhone: phone, assignedModel: 'luna', assignedProvider: 'openai',
+    bucket: 42, source: 'experiment', configFingerprint: 'abc',
+  });
+  repos.ownerAlertOutbox.enqueue({ phone, alertType: 'reservation_handoff', score: 90, body: 'alert', error: 'timeout', nextAttemptAt: new Date().toISOString() });
 }
 
 beforeEach(() => {
@@ -89,6 +94,8 @@ describe('CustomerDataRepository.deleteCustomer', () => {
       identityAliases: 1,
       quarantinedItems: 1,
       metaConversionEvents: 1,
+      llmExperimentAssignments: 1,
+      ownerAlertOutbox: 1,
     });
 
     expect(repos.conversation.getByPhone(phone)).toBeUndefined();
@@ -96,6 +103,7 @@ describe('CustomerDataRepository.deleteCustomer', () => {
     expect(repos.dedupe.isProcessed('wamid.AAA')).toBe(false);
     expect(repos.bridgeSession.getByCustomer(phone)).toBeNull();
     expect(repos.followupConsentGrant.listByPhone(phone)).toEqual([]);
+    expect(repos.llm.getLatestAssignment(phone)).toBeNull();
   });
 
   it('does not touch an unrelated customer', () => {
@@ -111,6 +119,7 @@ describe('CustomerDataRepository.deleteCustomer', () => {
     expect(repos.bridgeSession.getByCustomer(other)).not.toBeNull();
     expect(repos.identityAlias.getPhone(`CO.${other}`)).toBe(other);
     expect(repos.webhookQuarantine.countPending()).toBe(1);
+    expect(repos.llm.getLatestAssignment(other)?.assignedModel).toBe('luna');
   });
 
   it('returns zero counts for an unknown phone', () => {
@@ -133,6 +142,8 @@ describe('CustomerDataRepository.deleteCustomer', () => {
       identityAliases: 0,
       quarantinedItems: 0,
       metaConversionEvents: 0,
+      llmExperimentAssignments: 0,
+      ownerAlertOutbox: 0,
     });
   });
 });

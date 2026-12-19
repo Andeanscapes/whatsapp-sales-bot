@@ -35,6 +35,26 @@ function scenario(criteria: unknown) {
 }
 
 describe('conversation criteria', () => {
+  it('fails the two-photo gate when the engine resolved only a gallery', () => {
+    const input = scenario([{ id: 'pair', rule: 'output_flag_equals', flag: 'hasQuotePhotos', turn: 1, expected: true, weight: 3, critical: true }]);
+    const record = turn('CORE', 'Para dos $950.000. ¿Les reviso cupo?');
+    record.processOutput.shouldSendGalleryImages = true;
+    expect(evaluateScenario(input, [record]).hardFail).toBe(true);
+  });
+
+  it('checks each quoted caption independently but keeps the single-message limit on fallback', () => {
+    const input = scenario([{ id: 'length', rule: 'reply_length_at_most', turn: 1, expected: 390, weight: 1, critical: true }]);
+    const first = 'a'.repeat(300);
+    const second = 'b'.repeat(300);
+    const record = turn('Precio', `${first}\n\n${second}`);
+    expect(evaluateScenario(input, [record]).hardFail).toBe(true);
+    record.processOutput.quotePhotos = { first, second, url: 'https://example.org/photo.jpg' };
+    expect(evaluateScenario(input, [record]).hardFail).toBe(false);
+    record.processOutput.quotePhotos.second += '?';
+    record.reply += '?';
+    expect(evaluateScenario(input, [record]).hardFail).toBe(true);
+  });
+
   it('fails a date re-ask after a month window', () => {
     const result = evaluateScenario(
       scenario([{ id: 'date', rule: 'known_field_not_reasked', field: 'date', suppliedTurn: 1, weight: 1, critical: true }]),

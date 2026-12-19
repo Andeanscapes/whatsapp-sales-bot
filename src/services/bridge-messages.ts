@@ -137,6 +137,11 @@ export const bridgeMessages = {
     return `Nuevo mensaje del lead ${params.phone}\nWhatsApp: https://wa.me/${params.phone}\n\n${params.text}\n\n${action}`;
   },
   fallbackAlert: (body: string): string => `[FALLBACK] ${body}`,
+  /** Prefix of a queued alert delivered after Telegram recovered. `clock` is Bogota HH:MM. */
+  lateAlertPrefix: (clock: string): string => `⏰ Alerta retrasada (${clock})`,
+  /** Reason line of a lead found waiting for the team with no alert on record. */
+  unalertedHandoffReason: (clock: string, phone: string): string =>
+    `Lead esperando al equipo desde las ${clock} sin aviso. Revisa con /chat ${phone}.`,
   alertFooter: (params: { label: string; agentName: string; type: string; bridge: boolean; displayNumber?: string }): string => {
     const action = params.bridge
       ? 'Responder con /chat <telefono> y luego escribir aqui.'

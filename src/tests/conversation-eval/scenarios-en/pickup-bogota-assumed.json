@@ -36,7 +36,7 @@
       "weight": 2,
       "critical": false,
       "patterns": [
-        "on your own|by car, motorbike or bus|is on you|up to you|on your own account|get there on|if you drive"
+        "on your own|by car, motorbike or bus|is on you|up to you|on your own account|get there on|if you drive|independently|(?:arrange|make) your own (?:way|trip|journey)|your own (?:journey|trip)"
       ]
     },
     {

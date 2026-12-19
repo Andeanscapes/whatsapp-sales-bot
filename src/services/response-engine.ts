@@ -7,9 +7,9 @@ import { scoreMessage, computeHybridScore, computeAnalyzerFallbackScore, type Ll
 import { checkTimeWindow } from './time-window-policy.js';
 import { checkBudget } from './budget-guard.js';
 import { reportAiBudgetBlocked } from './whatsapp-operational-health.js';
-import { buildSystemPrompt } from './deepseek-client.js';
+import { assembleReplyPrompt } from './skills-prompt-assembly.js';
 import { extractCustomerContext } from './customer-context.js';
-import { DeepSeekLlmClient } from './llm/deepseek-llm-client.js';
+import { RoutedLlmClient } from './llm/routed-llm-client.js';
 import { runLeadAnalysis } from './lead-analysis-runner.js';
 import type { LlmTurn } from './llm/llm-client.js';
 import type { AvailabilityRequest, MergedQualification, OutboundDateAction, ProcessMessageInput, ProcessMessageOutput } from './types.js';
@@ -77,6 +77,7 @@ import {
   isExplicitCloseCtaConfirmation,
   matchesCloseCtaQuestion,
   replyMentionsPrice,
+  splitQuoteCaptions,
   containsHandoffPhrase,
   containsUnsafeReservationClaim,
   containsPaymentDetailLeak,
@@ -112,7 +113,10 @@ import { assignLine, isReferralLine } from './lead-routing.js';
 import { MONTH_NAMES } from './constants.js';
 import { normalizeText } from './language-service.js';
 import { isVideoRequest, selectVideoLinks, unapprovedVideoUrls, videoLinkId } from './video-links.js';
-import { estimateDeepSeekCost } from './deepseek-cost.js';
+import { randomUUID } from 'node:crypto';
+import { customerRefFor } from './llm/llm-router.js';
+import { resolveLlmRoute } from './llm/llm-routing.js';
+import { recordLlmAttempt } from './llm/llm-usage.js';
 import type { ConversationRow, RecentMessage, LeadPain } from '../db/repositories/types.js';
 
 export {
@@ -556,7 +560,7 @@ export function isOptOutMessage(message: string): boolean {
     || isStandaloneOptOut(message);
 }
 
-export const llmClient = new DeepSeekLlmClient(true);
+export const llmClient = new RoutedLlmClient(true);
 
 function isPriceQuestion(text: string): boolean {
   const norm = normalizeForKeywordMatch(text);
@@ -1151,7 +1155,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     if (!storeInbound) return;
     repos.message.addMessage({
       whatsapp_message_id: messageId, customer_phone: customerPhone, direction: 'inbound',
-      message_type: 'text', body: message, created_at: new Date().toISOString(), raw_json: null,
+      message_type: 'text', body: message, created_at: new Date().toISOString(), raw_json: null, meta_sent_at: input.metaSentAt,
     });
   };
 
@@ -2215,6 +2219,10 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     && storedConversation?.lead_intent !== 'not_interested'
     && (currentSubscription == null || (currentSubscription.status === 'unasked' && currentSubscription.deferred_reask_used === 0))
     && (consentDevAllowlist.length === 0 || consentDevAllowlist.includes(customerPhone));
+  const firstCard = planSelectedThisTurn && !galleryRequestedForReopen && !galleryShown
+    && env.SEND_IMAGES_ENABLED && galleryImagesRemaining > 0 && galleryImageLimit() > 0
+    ? findPlanBrochureImage(getDynamicPlanImages(skills), activeExperience.id, activePlanId)
+    : undefined;
   const promptInput = {
     skills: planGallerySkills,
     lang,
@@ -2243,6 +2251,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       && isPostQuoteDoubt(message) && hasTwoAnsweredPostQuoteDoubts(recentMessages, priceGivenAt),
     dateSelectedThisTurn,
     planSelectedThisTurn,
+    quotePhotosAvailable: !!firstCard && !planCardSentRecently(repos, customerPhone, firstCard),
     closeCtaAcceptedThisTurn,
     reservationRequestedThisTurn,
     requestedAvailabilityDate: consentAnswerTurn || !availabilityDay ? undefined : requestedDate,
@@ -2275,24 +2284,32 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     replyLanguage: turnLanguage.replyLanguage,
     languageSwitchedThisTurn: turnLanguage.switched,
   };
-  const systemPrompt = buildSystemPrompt(promptInput);
+  let prompt = assembleReplyPrompt(promptInput);
   const llmHistory = recentMessages.map(m => ({ role: m.role, content: m.content }));
+  // The inbound WhatsApp id ties every attempt of this turn (reply, rewrite, analyzer) together.
+  const llmTurnId = messageId ?? randomUUID();
+  const llmRoute = resolveLlmRoute(repos, { customerPhone, purpose: 'reply' });
+  const llmLogContext = { turnId: llmTurnId, customerRef: customerRefFor(customerPhone) };
 
   let replyUsageRecorded = false;
+  let selectedUsageId: number | null = null;
   const llmResult = await llmClient.complete({
-    systemPrompt,
+    systemPrompt: prompt.systemPrompt,
     message,
     history: llmHistory,
     lang,
+    route: llmRoute,
+    logContext: llmLogContext,
+    canAttempt: () => checkBudget(repos, customerPhone).aiAllowed,
     onAttempt: attempt => {
       replyUsageRecorded = true;
-      const cost = estimateDeepSeekCost(attempt.tokens);
-      repos.aiUsage.recordUsage({ phone: customerPhone, model: env.DEEPSEEK_MODEL, promptTokens: attempt.tokens.prompt, completionTokens: attempt.tokens.completion, cachedTokens: 0, estimatedCost: cost, purpose: 'reply', success: attempt.success, errorType: attempt.success ? null : 'completion_failed' });
+      const usageId = recordLlmAttempt(repos, { phone: customerPhone, purpose: 'reply', attempt, turnId: llmTurnId });
+      if (attempt.success) selectedUsageId = usageId;
     },
   });
 
   if (!llmResult) {
-    logger.warn('[LLM] DeepSeek call failed, sending minimal fallback');
+    logger.warn('[LLM] no usable reply, sending minimal fallback');
     const fieldCount = [collectedFields?.nombre, collectedFields?.personas, collectedFields?.fecha].filter(v => v != null).length;
     const isNearClosing = fieldCount >= 3;
     const fallbackText: string = safetyOverrideReply
@@ -2323,6 +2340,8 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   }
 
   let llmTurn = llmResult.turn;
+  let selectedLlm = llmResult.llm;
+  let retryUsageId: number | null = null;
   let consentAskInChat = takeConsentMarker(llmTurn, inChatConsentAsk, customerPhone);
   const initialParsedMedia = parseMediaMarker(llmTurn.reply);
   const initialVisibleReply = initialParsedMedia?.text ?? llmTurn.reply.trim();
@@ -2362,31 +2381,40 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       themes: galleryCorrectionNeeded ? galleryRequestThemes : undefined,
       quoteMismatch: quoteCorrectionNeeded ? JSON.stringify(initialQuoteMismatches.slice(0, 10)) : undefined,
     }, '[LLM] retrying incomplete active reply');
+    const retryPrompt = assembleReplyPrompt({
+      ...promptInput,
+      // The draft priced on its own: give the retry a fresh QUOTE LOCK to copy.
+      ...(quoteCorrectionNeeded ? { priceGiven: false } : {}),
+      galleryRetryInstruction: galleryCorrectionNeeded,
+      advanceQuestionRetryInstruction: advanceQuestionCorrectionNeeded,
+      quoteRetryInstruction: quoteCorrectionNeeded,
+    });
     const retryResult = await llmClient.complete({
-      systemPrompt: buildSystemPrompt({
-        ...promptInput,
-        // The draft priced on its own: give the retry a fresh QUOTE LOCK to copy.
-        ...(quoteCorrectionNeeded ? { priceGiven: false } : {}),
-        galleryRetryInstruction: galleryCorrectionNeeded,
-        advanceQuestionRetryInstruction: advanceQuestionCorrectionNeeded,
-        quoteRetryInstruction: quoteCorrectionNeeded,
-      }),
+      systemPrompt: retryPrompt.systemPrompt,
       message,
       history: llmHistory,
       lang,
+      route: llmRoute,
+      logContext: llmLogContext,
+      canAttempt: () => checkBudget(repos, customerPhone).aiAllowed,
       onAttempt: attempt => {
-        const cost = estimateDeepSeekCost(attempt.tokens);
-        repos.aiUsage.recordUsage({ phone: customerPhone, model: env.DEEPSEEK_MODEL, promptTokens: attempt.tokens.prompt, completionTokens: attempt.tokens.completion, cachedTokens: 0, estimatedCost: cost, purpose: 'reply', success: attempt.success, errorType: attempt.success ? null : 'completion_failed' });
+        const usageId = recordLlmAttempt(repos, { phone: customerPhone, purpose: 'reply', attempt, turnId: llmTurnId });
+        if (attempt.success) retryUsageId = usageId;
       },
     });
     if (retryResult) {
+      prompt = retryPrompt;
       llmTurn = retryResult.turn;
       consentAskInChat = takeConsentMarker(llmTurn, inChatConsentAsk, customerPhone);
+      selectedUsageId = retryUsageId;
+      selectedLlm = retryResult.llm ?? selectedLlm;
+      logger.info({ turnId: llmTurnId, model: selectedLlm?.alias ?? null }, '[LLM_QUALITY] corrective rewrite replaced the draft');
+    } else {
+      logger.warn({ turnId: llmTurnId, model: selectedLlm?.alias ?? null }, '[LLM_QUALITY] corrective rewrite produced nothing; draft kept');
     }
   }
   if (!replyUsageRecorded) {
-    const estimatedCost = estimateDeepSeekCost(llmResult.tokens);
-    repos.aiUsage.recordUsage({ phone: customerPhone, model: env.DEEPSEEK_MODEL, promptTokens: llmResult.tokens.prompt, completionTokens: llmResult.tokens.completion, cachedTokens: 0, estimatedCost, purpose: 'reply', success: true });
+    selectedUsageId = recordLlmAttempt(repos, { phone: customerPhone, purpose: 'reply', attempt: { tokens: llmResult.tokens, success: true, llm: llmResult.llm }, turnId: llmTurnId });
   }
   if (activeDateWindow || dateDeclined) llmTurn.collected_fields.date = null;
   const modelPlan = llmTurn.collected_fields.plan;
@@ -2439,6 +2467,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     isPainQuestionReply: false,
     lastAssistantQuestion,
     lang,
+    turnId: llmTurnId,
   });
 
   if (analysis && !consentAnswerTurn) {
@@ -2902,7 +2931,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     logger.info({ phone: customerPhone, quoted: replyQuotedPlans, plan: repos.conversation.getCollectedPlan(customerPhone) }, '[CARD] price turn without a card: no plan in the reply may be shown');
   }
 
-  // Plan image flag only — deepseek-llm-client plain-text mode hardcodes img=false,
+  // Plan image flag only — routed-llm-client plain-text mode hardcodes img=false,
   // so this stays false until structured img returns. Not a live media path today.
   const shouldSendImage = !softUnsafePhrasing && llmTurn.img;
   // Greeting photo (owner decision 2026-11-09): the first reply of a new conversation
@@ -2965,9 +2994,35 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   }
   diagnosticMediaReply(strippedReplyText, requestedGalleryImageUrls.length, customerPhone);
   const galleryRequestedByCustomer = galleryRequestedForReopen;
+  let quotePhotos: ProcessMessageOutput['quotePhotos'];
+  const { quotePhoto } = prompt;
+  if (quotePhoto && quotePhoto.planId === merged.plan && quotePhoto.siteId === selectedPlanSiteId
+    && outputPriceJustGiven && !softUnsafePhrasing
+    && cardPlanIds.length === 1 && cardPlanIds[0] === merged.plan && singleQuote === merged.plan
+    && mediaMarkerParsed?.atEnd && mediaMarkerParsed.requestedThemes.length === 1
+    && mediaMarkerParsed.requestedThemes[0] === quotePhoto.theme && requestedGalleryImageUrls.length > 0) {
+    const url = requestedGalleryImageUrls[0];
+    const captions = splitQuoteCaptions(strippedReplyText);
+    if (url && captions && getGalleryImages(replyGallerySkills, activeExperience.id).some(
+      image => image.url === url && image.siteId === quotePhoto.siteId && image.type === quotePhoto.theme,
+    )) {
+      quotePhotos = { ...captions, url };
+      requestedGalleryImageUrls = [url];
+    }
+  }
 
   return {
     reply: strippedReplyText, shouldSendReply: true,
+    llmGeneration: selectedLlm ? {
+      usageId: selectedUsageId,
+      provider: selectedLlm.provider,
+      model: selectedLlm.requestedModel,
+      servedModel: selectedLlm.servedModel,
+      alias: selectedLlm.alias,
+      assignedModel: selectedLlm.route.assignedModel,
+      experimentId: selectedLlm.route.experimentId,
+      routeSource: selectedLlm.route.source,
+    } : undefined,
     leadScore: finalScore, usedAi: true,
     shouldAlertOwner, ownerAlertType, availabilityRequest, shouldSendImage,
     shouldSendOwnerImage: greetingImageTurn,
@@ -2975,10 +3030,13 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     requestedGalleryImages: requestedGalleryImageUrls.length > 0 ? requestedGalleryImageUrls : undefined,
     contextualImage: contextualImage ? { url: contextualImage.url } : undefined,
     priceJustGiven: outputPriceJustGiven,
+    ...(outputPriceJustGiven && singleQuote && singleQuote === merged.plan && !quoteScenario?.hypothetical
+      && !softUnsafePhrasing && !priceObjectionThisTurn ? { quotedPlanIdForFollowup: singleQuote } : {}),
     planSwitchedAfterQuote,
     quotedPlanId,
     comparedPlanIds,
     cardPlanIds,
+    quotePhotos,
     priceObjectionThisTurn,
     galleryRequestedByCustomer,
     consentAskInChat: consentAskInChat && !needsHumanEffective && isFollowupPermissionQuestion(strippedReplyText),

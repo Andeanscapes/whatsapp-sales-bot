@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   assigned_line_id TEXT,
   assigned_agent_chat TEXT,
   conversation_mode TEXT DEFAULT 'bot',
+  human_pending_at TEXT,
   lead_pain TEXT,
   lead_pain_detail TEXT,
   lead_pain_detected_at TEXT,
@@ -100,6 +101,25 @@ CREATE TABLE IF NOT EXISTS owner_alerts (
   sent_at TEXT NOT NULL,
   body TEXT NOT NULL
 );
+
+-- Owner/team alerts that no channel delivered. Retried every minute for 24h by the
+-- reliability monitor so a Telegram outage never silently loses a lead. Holds the
+-- alert body (PII): erased by deleteCustomer.
+CREATE TABLE IF NOT EXISTS owner_alert_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_phone TEXT NOT NULL,
+  alert_type TEXT NOT NULL,
+  score INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'sending', 'delivered', 'superseded', 'abandoned')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT NOT NULL,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_owner_alert_outbox_due ON owner_alert_outbox(status, next_attempt_at);
+CREATE INDEX IF NOT EXISTS idx_owner_alert_outbox_phone ON owner_alert_outbox(customer_phone, created_at);
 
 CREATE TABLE IF NOT EXISTS media_sends (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -339,4 +359,34 @@ CREATE TABLE IF NOT EXISTS meta_conversion_events (
   created_at TEXT NOT NULL,
   sent_at TEXT,
   UNIQUE (customer_phone, event_name)
+);
+
+-- Sticky A/B arm per customer and experiment (LLM_EXPERIMENT_*). The arm is what
+-- the customer was ASSIGNED; the model that actually answered each turn is on
+-- `ai_usage` (an override, budget cap or outage may serve another model). PII:
+-- erased by deleteCustomer.
+CREATE TABLE IF NOT EXISTS llm_experiment_assignments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  experiment_id TEXT NOT NULL,
+  customer_phone TEXT NOT NULL,
+  assigned_model TEXT NOT NULL,
+  assigned_provider TEXT NOT NULL,
+  assignment_bucket INTEGER NOT NULL,
+  assignment_source TEXT NOT NULL,
+  assigned_at TEXT NOT NULL,
+  app_version TEXT,
+  config_fingerprint TEXT,
+  UNIQUE (experiment_id, customer_phone)
+);
+CREATE INDEX IF NOT EXISTS idx_llm_experiment_assignments_phone
+  ON llm_experiment_assignments(customer_phone);
+
+-- First configuration seen for each experiment id, non-secret fields only. A later
+-- boot with different percentages keeps this row (assignments are sticky) and logs.
+CREATE TABLE IF NOT EXISTS llm_experiments (
+  experiment_id TEXT PRIMARY KEY,
+  started_at TEXT NOT NULL,
+  configuration_json TEXT NOT NULL,
+  config_fingerprint TEXT NOT NULL,
+  app_version TEXT
 );

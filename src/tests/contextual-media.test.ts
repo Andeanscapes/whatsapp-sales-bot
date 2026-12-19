@@ -44,6 +44,10 @@ describe('generic and recovery gallery themes', () => {
     expect(detectRequestedGalleryThemes(skills, 'tienes fotos de la experiencia?', experienceId)).toEqual([]);
     expect(detectRequestedGalleryThemes(skills, 'esas son de otro lado', experienceId, null, null, true)).toEqual([]);
     expect(detectRequestedGalleryThemes(skills, 'fotos de Fura y Tena', experienceId, 'coscuez', 'core_2d1n_coscuez')).toEqual([]);
+    // Horse photos are PRIME-only; the paid CORE add-on word "cabalgata" is not a horse keyword.
+    expect(detectRequestedGalleryThemes(skills, 'fotos de los caballos', experienceId, 'chivor', 'prime_2d1n_chivor')).toEqual(['horse']);
+    expect(detectRequestedGalleryThemes(skills, 'fotos de los caballos', experienceId, 'chivor', 'core_2d1n_chivor')).toEqual([]);
+    expect(detectRequestedGalleryThemes(skills, 'fotos de la cabalgata', experienceId, 'chivor', 'core_2d1n_chivor')).not.toContain('horse');
     expect(detectRequestedGalleryThemes(skills, 'fotos de la experiencia', experienceId, 'coscuez')).toEqual(['mine']);
   });
 

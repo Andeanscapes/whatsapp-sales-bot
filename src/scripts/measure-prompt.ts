@@ -2,6 +2,7 @@ import { assembleSystemPrompt } from '../services/skills-prompt-assembly.js';
 import { getSkills, loadSkills, refreshSkills, setDynamicService } from '../services/skill-loader.js';
 import { getSalesPromptBudget } from '../services/sales-composition.js';
 import { env } from '../config/env.js';
+import { getLlmModelSpec, llmAliasesInUse } from '../services/llm/llm-models.js';
 import { DynamicDataService } from '../services/dynamic-data-service.js';
 import { existsSync, readFileSync } from 'fs';
 import { getActiveExperience, getFutureAvailableDates, getPlans } from '../services/product-registry.js';
@@ -91,10 +92,17 @@ for (const payload of payloads) {
 const worst = measurements.reduce((largest, current) => current.tokens > largest.tokens ? current : largest);
 const budget = getSalesPromptBudget();
 const historyTokenReserve = Math.ceil(env.DEEPSEEK_HISTORY_MAX_CHARS / CHARS_PER_TOKEN);
+// Every model a route can reach must hold the prompt: the router skips one that cannot.
+const routedModels = llmAliasesInUse().map(alias => getLlmModelSpec(alias));
+const outputReserve = (spec: typeof routedModels[number]) => Math.min(env.DEEPSEEK_MAX_OUTPUT_TOKENS, spec.maxOutputTokens);
+const tightest = routedModels.reduce((a, b) =>
+  a.contextWindowTokens - outputReserve(a) <= b.contextWindowTokens - outputReserve(b) ? a : b);
+const outputTokenReserve = outputReserve(tightest);
+const contextWindowTokens = tightest.contextWindowTokens;
 const projectedContextTokens = worst.tokens
   + historyTokenReserve
   + CURRENT_MESSAGE_TOKEN_RESERVE
-  + env.DEEPSEEK_MAX_OUTPUT_TOKENS;
+  + outputTokenReserve;
 
 for (const measurement of measurements) {
   console.log(
@@ -108,18 +116,19 @@ console.log(`estimated_tokens=${worst.tokens}`);
 console.log(`max_tokens=${budget}`);
 console.log(`history_token_reserve=${historyTokenReserve}`);
 console.log(`current_message_token_reserve=${CURRENT_MESSAGE_TOKEN_RESERVE}`);
-console.log(`output_token_reserve=${env.DEEPSEEK_MAX_OUTPUT_TOKENS}`);
+console.log(`output_token_reserve=${outputTokenReserve}`);
 console.log(`projected_context_tokens=${projectedContextTokens}`);
-console.log(`context_window_tokens=${env.DEEPSEEK_CONTEXT_WINDOW_TOKENS}`);
+console.log(`context_window_tokens=${contextWindowTokens}`);
+for (const spec of routedModels) console.log(`model=${spec.alias} context_window_tokens=${spec.contextWindowTokens}`);
 
 if (worst.tokens > budget) {
   console.error(`Prompt budget exceeded by ${worst.tokens - budget} estimated tokens (${worst.payload}/${worst.label}).`);
   process.exit(1);
 }
 
-if (projectedContextTokens > env.DEEPSEEK_CONTEXT_WINDOW_TOKENS) {
+if (projectedContextTokens > contextWindowTokens) {
   console.error(
-    `Projected request exceeds model context by ${projectedContextTokens - env.DEEPSEEK_CONTEXT_WINDOW_TOKENS} tokens.`,
+    `Projected request exceeds model context by ${projectedContextTokens - contextWindowTokens} tokens.`,
   );
   process.exit(1);
 }

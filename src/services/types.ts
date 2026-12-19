@@ -30,6 +30,7 @@ export interface ProcessMessageInput {
   message: string;
   messageId?: string;
   storeInbound?: boolean;
+  metaSentAt?: string;
   /**
    * Set when this inbound was classified as accepting the follow-up permission.
    * Passed through to the prompt so the model acknowledges the permission and does
@@ -45,9 +46,27 @@ export interface ProcessMessageInput {
   followupReopenedThisTurn?: boolean;
 }
 
+/** The LLM generation an outbound reply came from (model attribution for reports). */
+export interface LlmGenerationRef {
+  servedModel: string | null;
+  usageId: number | null;
+  provider: string;
+  model: string;
+  alias: string;
+  assignedModel: string | null;
+  experimentId: string | null;
+  routeSource: string;
+}
+
 export interface ProcessMessageOutput {
   reply: string;
   shouldSendReply: boolean;
+  /**
+   * Set only when `reply` is the model's text (the main LLM return). Absent on fixed
+   * fallbacks and early returns, so a delivered row never claims a model that did not
+   * write it.
+   */
+  llmGeneration?: LlmGenerationRef;
   leadScore: number;
   usedAi: boolean;
   shouldAlertOwner: boolean;
@@ -79,6 +98,7 @@ export interface ProcessMessageOutput {
    */
   requestedGalleryImages?: string[];
   priceJustGiven: boolean;
+  quotedPlanIdForFollowup?: string;
   /**
    * The customer switched to another plan after a quote. Delivery treats it like a
    * price turn: the new plan's card carries the reply, because the previous card
@@ -103,6 +123,8 @@ export interface ProcessMessageOutput {
    * engine early returns, which never show a card.
    */
   cardPlanIds?: string[];
+  /** Two verbatim parts of one validated reply, in delivery order. */
+  quotePhotos?: { first: string; second: string; url: string };
   /** Price objection turn: only a uniquely quoted alternative may show a plan card. */
   priceObjectionThisTurn?: boolean;
   /**

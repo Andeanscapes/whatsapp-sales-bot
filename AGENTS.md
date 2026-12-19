@@ -54,16 +54,41 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
    questions ("cómo se paga el resto"), and uses the same `isConcreteDayDate` test as
    the prompt's T3b cue so the retry exemption never applies to a turn without the cue.
 9. **No deterministic sales copy:** Pre-LLM intercepts that generate brochure dumps, plan lists, price teasers, quote templates, partner-consult summaries, form CTAs, or close templates are forbidden. If you need a new one, you're doing it wrong — the skill MD files should handle it.
-10. **Automated outbound is limited to three explicitly-gated paths, all in `followup-service.ts`.** Conversational replies remain natural-inbound only. Never add a fourth without a fresh design.
+10. **Automated outbound is limited to four explicitly-gated paths, all in `followup-service.ts`.** Conversational replies remain natural-inbound only. Never add a fifth without a fresh design.
 
     | Path | Switch | Timing | Channel | Consent |
     |---|---|---|---|---|
     | One-shot post-24h template | `ALLOW_FOLLOWUP_TEMPLATE` | `FOLLOWUP_HOURS_AFTER_INBOUND` | approved template | operator `/followupgrant` **OR** customer said yes |
     | Consent ask | `FOLLOWUP_CONSENT_ASK_ENABLED` | `FOLLOWUP_CONSENT_HOURS_AFTER_INBOUND` (max 23) | free-form, LLM-written | none needed (inside window) |
     | Recurring template | `FOLLOWUP_RECURRING_ENABLED` | production gaps multiply by 3 from `FOLLOWUP_RECURRING_INTERVAL_MONTHS` (1×, 3×, 9×…); dev uses fixed `FOLLOWUP_DEV_RECURRING_SECONDS`; capped by `FOLLOWUP_MAX_RECURRING_SENDS` | approved template | customer said yes |
+    | Post-quote persuasion | `FOLLOWUP_PERSUASION_ENABLED` | `FOLLOWUP_PERSUASION_HOURS_AFTER_INBOUND` from accepted quote; dev `FOLLOWUP_DEV_PERSUASION_SECONDS` | up to two independently understandable captions | none needed (inside window); never while an ask is pending, after a decline or a revocation |
 
-    The three switches are **independent**. Never alias them: each authorises a
+    The four switches are **independent**. Never alias them: each authorises a
     different outbound. Dev overrides (`FOLLOWUP_DEV_*`) fail startup in production.
+
+    **Post-quote persuasion** (owner decision 2026-12-18, from the manual "te dejo unas
+    foticos" pressure after a silent quote). Once per quote (`persuasion` event row keyed
+    `q:<message id>`, plus a 7-day cooldown). Only the latest message qualifies: the webhook
+    stamps `messages.quoted_plan_id` when WhatsApp accepts the complete single-plan quote.
+    The delay starts there; the free-form window starts at the last inbound. Recheck before
+    every photo. Up to two slots within gallery limits: `FOLLOWUP_PERSUASION_IMAGE_TYPES`
+    slots (`selectFollowupImages`: same site, plan-scoped, unseen first; a plan without a
+    night fills every slot with its catalog `galleryTheme`). One LLM generation writes one caption per photo
+    (§SEGUIMIENTO-PERSUASIVO); `validatePersuasionCaptions` accepts or rejects it, never
+    repairs (no COP figure, one question at the end, exact paragraph count). Skipped while
+    a consent ask is pending or after a decline/revoke, while the team holds the lead, and
+    outside the template send hours (the dev accelerator skips that gate). A reply between
+    photos stops the rest. The whole sequence must fit the free-form window.
+    **Order: quote → silence → photos → consent ask → templates** (owner decision 2026-12-18,
+    taken knowing Meta discourages unsolicited promotion even inside the window; it replaces
+    the same-day "photo yes first" rule). The photos go inside the free-form window before any
+    ask, to a lead not yet asked (`unasked` or no subscription) or with `active` consent;
+    never while an ask is `pending`, after a decline or a revocation (`canPersuade`, which
+    must agree with the `listPersuasionCandidates` clause, asserted). While the ask is still
+    ahead they must leave it room: they are skipped within 6h of the consent deadline (30s
+    with the dev accelerator). Qualifying quote: the accepted quote must still be the newest
+    message; any later message, including a consent yes, ends the chance for that quote.
+    The service window uses `messages.meta_sent_at`, falling back to receipt time for legacy rows.
 
     **Both template paths wait for a Bogota send window** (`isTemplateSendHour`,
     `FOLLOWUP_TEMPLATE_SEND_START/END_HOUR_BOGOTA`, default 9–20). It only delays a
@@ -76,7 +101,8 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
     dispatch in `followup_subscription_events`.
 
     **Permission is one predicate over two provenances.** The one-shot template needs
-    an operator grant (`followup_consent`, written only by `/followupgrant`) **OR** an
+    an operator grant (`followup_consent`, written only by `/followupgrant <tel> confirm`;
+    without `confirm` it records nothing, so the operator attests documented permission) **OR** an
     `active` customer subscription. `listFollowupCandidates` and the post-claim
     re-check must read the SAME predicate — before this, the one-shot INNER JOINed
     `followup_consent`, so a customer "sí" unlocked the recurring cadence but never
@@ -200,7 +226,7 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       post-claim check would block it forever and re-claim it every tick.
     - **In-chat ask** (2026-12): after a post-quote postponement the inbound reply may
       itself be the permission ask (§PERMISO-EN-CHAT), once per consent session, same
-      validator and marker. It is an inbound reply, not a fourth path. An ignored
+      validator and marker. It is an inbound reply, not an outbound path. An ignored
       in-chat ask (no `consent_ask` event row) is released to `unasked` once by
       `releaseSilentInChatAsks`, spending `deferred_reask_used`, so exactly one 23h
       ask follows. A proactive ask is never released on silence.
@@ -230,6 +256,9 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       cuando puedas, no hay afán" or "si no quieres perderte la temporada" still pass:
       a false rejection burns one of the three attempts on the most-reaching ask. An
       unprompted stop request is still honoured by the opt-out path.
+      **The acknowledgement after a yes is not the ask** (owner decision 2026-12-18, Meta
+      recommends opt-out instructions): §PERMISO-CONCEDIDO says briefly that the customer can
+      write STOP at any time. The ask itself still never offers an exit.
     - **An exhausted consent cycle is recovered by an operator, never automatically.**
       Three failed attempts leave the cycle permanently unclaimable, so the lead is
       unreachable until a new session mints a fresh `cycle_key`. `/followupretry`
@@ -325,7 +354,7 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
     Free-form nudges, the old multi-track/cold-loop template stack, and any
     deterministic sales copy in these paths stay removed.
 
-    `followup-digest.ts` is **not** a fourth path. It reads state and reports to the
+    `followup-digest.ts` is **not** a customer outbound path. It reads state and reports to the
     owner's Telegram chat on its own wall-clock interval; it never calls the Graph
     API. It reuses the three candidate queries (pure reads) plus the sender's timing
     functions rather than re-implementing the gates, omits a consent ask whose 24h
@@ -337,7 +366,13 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
     strips the marker, resolves the theme through `product-registry.ts`, and sends.
     The deterministic gallery path (`galleryIntro` / `galleryFollowUp` copy and the
     `gallery_nudged_at` nudge) was deleted for violating invariant 9 — do not
-    reintroduce bot-authored copy around media. Rules:
+    reintroduce bot-authored copy around media.
+    **Exception: follow-up outbound (invariant 10).** The consent ask and the post-quote
+    persuasion may attach engine-selected photos (theme from config, site and plan
+    scoped). Only the LLM writes their captions; the engine validates, never edits. They
+    are recorded under `followup_gallery_`, and a customer photo request right after
+    prefers photos not sent there (`selectBalancedByCategory`), a preference only.
+    Rules:
     - **Ops state cancels the photos, never the reply.** Images off or a bridge
       takeover strips the marker and sends the model's text verbatim. Failing the
       turn there would make `SEND_IMAGES_ENABLED` a silent reply-suppression switch.
@@ -352,7 +387,7 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
     - **Explicitly requested photos are exempt from the handoff / soft-unsafe
       suppressions.** Those guards target unsolicited sales media. The automatic
       contextual image keeps them.
-    - **The last successfully claimed photo captions the reply.** Not the last array
+    - **In a gallery, the last successfully claimed photo captions the reply.** Not the last array
       element: if that claim is refused the caption is lost and the reply falls back
       to a trailing text, which WhatsApp can deliver *above* the photos.
     - The engine may only strip the marker and log. It never adds a marker, invents
@@ -369,10 +404,17 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       `media.ownerImage` as its caption (claim `owner_intro`), at the lowest priority:
       a requested gallery, the plan card or a contextual photo always wins, and a reply
       over the caption limit goes as text. It never ships as a separate message.
+    - **First-quote exception to the single caption:** `COTIZACION EN DOS FOTOS`
+      allows the selected plan's card and one model-requested, plan/site-scoped photo
+      to carry consecutive verbatim parts of one validated reply. All prices stay on
+      the card; the second caption needs content before the closing question.
+      Without a valid split or second claim, keep the whole reply together. An
+      explicit gallery request still takes priority. Both caption rows link to
+      the same generation; reports count distinct usage ids, not caption rows.
     - **The plan card is not gallery media.** It is a deterministic reply-carrying image
       the webhook sends with the unchanged LLM reply as caption, for the **stored**
       plan, on exactly two triggers: a price turn (`priceJustGiven`) or a plan switch
-      after a quote (`planSwitchedAfterQuote`). On those turns an eligible card takes
+      after a quote (`planSwitchedAfterQuote`). Except for the pair above, an eligible card takes
       priority over a **proactive** first-selection gallery (`galleryRequestedByCustomer`
       false), so the first quote shows the detailed plan card instead of the unsolicited
       `[[FOTOS:<galleryTheme>]]` demonstration; an explicit customer photo/brochure
@@ -501,7 +543,7 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       `status: "inactive"` keeps its data in the feed but contributes no plans, prices,
       dates, segments or photos. The bot sees only its name and the catalog
       `unavailableNote`; leads whose stored plan belongs to it get no automated
-      outbound on any of the three paths (`isPlanPaused`). Tests that need the site
+      outbound on any of the four paths (`isPlanPaused`). Tests that need the site
       active use `src/tests/helpers/all-sites-catalog.ts` (`useAllSitesActive`), or
       `seedSystem.reopenPausedSites` in a conversation scenario. Never delete a paused
       site's coverage because the live catalog paused it.
@@ -747,6 +789,17 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       10 min grace, 24h lookback, bot-mode only) pages the owner and **never** writes
       to a customer, so it is not an outbound path (invariant 10). Timer callbacks
       must `.catch`: an unhandled rejection exits the process.
+    - **A team alert is never dropped** (2026-12-16: a 2-minute Telegram outage lost a
+      reservation handoff while the customer waited). `sendAlert` retries once in-turn
+      on a transient failure (timeout, network, 429, 5xx; ~3s), then queues the alert in
+      `owner_alert_outbox` (one open row per lead and type). `startAlertRetryLoop`
+      (30s tick, plus once at boot) retries every minute for 24h with the
+      "⏰ Alerta retrasada (HH:MM)" prefix, writes `owner_alerts` on delivery, drops the
+      row when a person already holds the lead, the customer opted out, or the same
+      type was sent since, and abandons with a critical `alert_send` after 24h. The
+      same loop pages any `human_pending` lead (since `human_pending_at`, 2-min grace)
+      with no alert sent or queued. Telegram only: never a customer outbound. A lost
+      Telegram response can produce a duplicate alert; that is preferred to a lost lead.
     - **Errors are readable from Telegram.** `/errors [tipo] [horas]` (owner, plain
       text, capped under Telegram's 4096) and the `/status` 24h error summary. The
       startup notice reports the last critical error of the previous process and a
@@ -759,7 +812,7 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
 - The existing tests in `src/tests/` are the regression safety net. Never weaken them.
 - Simulate snapshot at `npm run simulate -- "Hola, cuanto vale el tour?"` must produce identical output unless explicitly noted.
 - Never use `any`. Never weaken existing zod/HMAC/pino-redact configs.
-- Never log `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY`, `ADMIN_SECRET`, `WHATSAPP_APP_SECRET`, or `TELEGRAM_BOT_TOKEN`.
+- Never log `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, `ADMIN_SECRET`, `WHATSAPP_APP_SECRET`, or `TELEGRAM_BOT_TOKEN`.
 - Bind Fastify to `127.0.0.1` only. No external port binding.
 
 18. **Every COP figure the customer sees comes from the calculator** (P0 2026-11-26).
@@ -781,6 +834,33 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       half-couple rate). Live 2026-12-13 "Para 1 persona … CORE en $950.000" passed because
       couple totals were allowed in every sentence.
     - `/payment` never re-sends a pending link that no longer matches the current quote.
+
+19. **Every LLM call goes through the router; no service names a provider** (2026-12-15).
+    `runRoutedCompletion` (`src/services/llm/llm-router.ts`) is the only caller of the
+    Chat Completions and OpenAI Responses transports; routes come from `resolveLlmRoute`
+    (`llm-routing.ts`): provider budget > `/llmuse` override (replies only) > sticky
+    experiment arm (replies only) > env default per purpose. Runbook: `docs/llm-providers.md`.
+    - **A new model is configuration, never code** (2026-12-16). Any OpenAI-compatible
+      Chat Completions endpoint is an `LLM_CUSTOM_*` slot or an `LLM_MODELS_FILE`/`_JSON`
+      registry entry (`src/config/llm-registry.ts`). Adapters exist per protocol, not per
+      provider. A paid model without prices fails startup; `http://` only to a local host;
+      redirects are refused so a key never reaches an unconfigured host; registry keys come
+      from a dedicated `*_API_KEY` variable named by `apiKeyEnv`, never from the JSON.
+    - **The system prompt is never trimmed to fit a model.** Fit history independently for
+      each provider attempt. Skip `context_overflow` before claiming a circuit or recording
+      usage; try a different eligible fallback if available.
+    - At most two provider attempts per generation (fallback model, else a same-model retry
+      for replies). The engine's single corrective rewrite (invariant 8) stays one extra
+      generation, never more. Failover is a transport fallback, never a way around a
+      safety refusal or a guard.
+    - Every attempt is one `ai_usage` row via `recordLlmAttempt`, priced with the model that
+      ran. The delivered reply stores `messages.llm_usage_id`; only the main LLM return sets
+      `llmGeneration`, so a fixed fallback never claims a model.
+    - Experiment assignment is sticky (`llm_experiment_assignments`) and recorded even when
+      an override, budget cap or outage serves another model. Reports keep "assigned" and
+      "served" apart; never attribute a fallback reply to the assigned arm.
+    - Same prompt assembly, catalog, calculator and guards for every provider: a provider
+      switch must not change any business rule. Never log `OPENAI_API_KEY`.
 
 ## Implementation phases (do in order)
 
@@ -890,7 +970,7 @@ Rules:
 
 ### Phase 9 — Consent-gated follow-up outbound
 
-The complete architecture is invariant 10 above: exactly three independently
+The complete architecture is invariant 10 above: exactly four independently
 switched paths, all implemented in `followup-service.ts`. The old free-form sales
 nudges and score-band/date/cold-loop template stack stay deleted.
 
@@ -931,6 +1011,10 @@ columns from the old feature remain in place and are ignored.
   ENV_FILE=/dev/null` plus the `conversation-eval-llm` job env from `ci.yml` and your
   `DEEPSEEK_API_KEY`, and `DYNAMIC_SKILL_URL` unset. Release 2.3.0: four local passes
   in a row, three CI failures, until the runs used the CI env.
+  **CI is pinned to DeepSeek, which is also the production default** (Terra trial
+  2026-12-16: same quality, ~40x cost, OpenAI cache 0%). `ci.yml`, `test:ci` and the vitest
+  env set `LLM_*_MODEL=deepseek` and an empty `OPENAI_API_KEY`. Switching production to an
+  OpenAI model needs a local `pr` pass with it first: see `docs/llm-providers.md` §2 and §4.
 - `npm run eval:conversations` — deterministic conversation-eval pack (90 Spanish scenarios plus their 90 English twins, mocked).
 - `... eval:conversations:llm-bot -- --tag release-2.5.1` — runs only the scenarios with that tag (live, same CI env). `--scenario <id>` runs one; a full live pass is the release gate.
 - `npm run eval:conversations:llm-bot` — live LLM quality suite, Spanish (64 `live`-tagged
@@ -1081,7 +1165,7 @@ without having seen a real exit code.
 ## Security rules
 
 - Never commit `.env` values.
-- Never log `WHATSAPP_ACCESS_TOKEN` or `DEEPSEEK_API_KEY`.
+- Never log `WHATSAPP_ACCESS_TOKEN`, `DEEPSEEK_API_KEY` or `OPENAI_API_KEY`.
 - Bind Fastify to `127.0.0.1` only.
 - Use systemd hardening (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`).
 - Set `/etc/andean-whatsapp-bot.env` permissions to `600`.

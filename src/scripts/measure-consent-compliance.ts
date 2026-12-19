@@ -15,10 +15,13 @@ import { env } from '../config/env.js';
 import { getSkills, loadSkills, refreshSkills, setDynamicService } from '../services/skill-loader.js';
 import { DynamicDataService } from '../services/dynamic-data-service.js';
 import { assembleSystemPrompt } from '../services/skills-prompt-assembly.js';
-import { DeepSeekLlmClient } from '../services/llm/deepseek-llm-client.js';
+import { getLlmModelSpec, isLlmModelConfigured, llmCredentialName } from '../services/llm/llm-models.js';
+import { defaultLlmRoute } from '../services/llm/llm-router.js';
+import { RoutedLlmClient } from '../services/llm/routed-llm-client.js';
 import {
   CONSENT_ASK_MARKER,
   CONSENT_ASK_TURN_EVENT,
+  offersPlanPhotos,
   validateConsentAsk,
 } from '../services/followup-consent.js';
 import { getActiveExperience, getPlans } from '../services/product-registry.js';
@@ -49,7 +52,9 @@ const minCompliance = Number.parseFloat(parseArg('--min-compliance', '100'));
 const measureRetry = process.argv.includes('--retry');
 
 if (!env.AI_ENABLED) throw new Error('Set AI_ENABLED=true: this script measures real model output.');
-if (!env.DEEPSEEK_API_KEY) throw new Error('DEEPSEEK_API_KEY is required.');
+if (!isLlmModelConfigured(env.LLM_FOLLOWUP_MODEL)) {
+  throw new Error(`${llmCredentialName(getLlmModelSpec(env.LLM_FOLLOWUP_MODEL).provider) ?? 'A credential'} is required.`);
+}
 
 // The dev payload mirrors the real feed; the prompt must be built from real catalog
 // data or the measurement does not represent production.
@@ -113,7 +118,7 @@ const allContexts: ConsentContext[] = [
 const contexts = allContexts.filter(context => contextFilter === '' || context.id === contextFilter);
 if (contexts.length === 0) throw new Error(`No context matched --context ${contextFilter}`);
 
-const client = new DeepSeekLlmClient(false);
+const client = new RoutedLlmClient(false);
 
 interface ContextResult {
   id: string;
@@ -121,6 +126,8 @@ interface ContextResult {
   withMarker: number;
   valid: number;
   markerlessAccepted: number;
+  photoOffer: number;
+  photoMisses: string[];
   rejected: number;
   reasons: Record<string, number>;
   samples: string[];
@@ -131,7 +138,7 @@ const results: ContextResult[] = [];
 for (const context of contexts) {
   const result: ContextResult = {
     id: context.id, runs: 0, withMarker: 0, valid: 0,
-    markerlessAccepted: 0, rejected: 0, reasons: {}, samples: [],
+    markerlessAccepted: 0, photoOffer: 0, photoMisses: [], rejected: 0, reasons: {}, samples: [],
   };
 
   for (let run = 0; run < runsPerContext; run += 1) {
@@ -147,6 +154,8 @@ for (const context of contexts) {
     });
 
     const completion = await client.complete({
+      // Measures the model production uses for the consent ask, with no fallback.
+      route: { ...defaultLlmRoute('follow_up'), fallback: null },
       systemPrompt,
       message: CONSENT_ASK_TURN_EVENT,
       history: context.history,
@@ -167,6 +176,9 @@ for (const context of contexts) {
     if (validation.ok) {
       result.valid += 1;
       if (validation.markerlessAccepted) result.markerlessAccepted += 1;
+      // Only a branded plan-photo offer unlocks the post-quote persuasion photos.
+      if (offersPlanPhotos(validation.text ?? '', getSkills().andeanScapes.business.name)) result.photoOffer += 1;
+      else if (result.photoMisses.length < 2) result.photoMisses.push((validation.text ?? '').replace(/\s+/g, ' ').slice(0, 220));
     } else {
       result.rejected += 1;
       const reason = validation.reason ?? 'invalid';
@@ -183,12 +195,14 @@ for (const context of contexts) {
 const pct = (part: number, total: number) => total === 0 ? '—' : `${((part / total) * 100).toFixed(0)}%`;
 
 console.log(`\n=== Consent-ask marker compliance (${measureRetry ? 'RETRY attempt, corrective guidance ON' : 'first attempt, no retry guidance'}) ===`);
-console.log(`model=${env.DEEPSEEK_MODEL} temperature=${env.DEEPSEEK_TEMPERATURE} runs_per_context=${runsPerContext}\n`);
-console.log('context                     runs  marker  valid  markerless  rejected');
+const followupSpec = getLlmModelSpec(env.LLM_FOLLOWUP_MODEL);
+console.log(`model=${followupSpec.provider}:${followupSpec.model} (LLM_FOLLOWUP_MODEL=${env.LLM_FOLLOWUP_MODEL}) temperature=${env.DEEPSEEK_TEMPERATURE} runs_per_context=${runsPerContext}\n`);
+console.log('context                     runs  marker  valid  markerless  rejected  photo-offer');
 for (const r of results) {
   console.log(
     `${r.id.padEnd(27)} ${String(r.runs).padStart(4)}  ${pct(r.withMarker, r.runs).padStart(6)}`
-    + `  ${pct(r.valid, r.runs).padStart(5)}  ${String(r.markerlessAccepted).padStart(10)}  ${String(r.rejected).padStart(8)}`,
+    + `  ${pct(r.valid, r.runs).padStart(5)}  ${String(r.markerlessAccepted).padStart(10)}  ${String(r.rejected).padStart(8)}`
+    + `  ${pct(r.photoOffer, r.valid).padStart(11)}`,
   );
 }
 
@@ -198,7 +212,9 @@ const totalValid = results.reduce((sum, r) => sum + r.valid, 0);
 const totalMarkerless = results.reduce((sum, r) => sum + r.markerlessAccepted, 0);
 
 console.log(`\nTOTAL  marker=${pct(totalMarker, totalRuns)}  deliverable=${pct(totalValid, totalRuns)}`
-  + `  (of which markerless-fallback=${totalMarkerless})`);
+  + `  (of which markerless-fallback=${totalMarkerless})`
+  + `  photo-offer=${pct(results.reduce((sum, r) => sum + r.photoOffer, 0), totalValid)} of deliverable`);
+for (const r of results) for (const miss of r.photoMisses) console.log(`   no photo offer (${r.id}): ${miss}`);
 
 const failures = results.filter(r => Object.keys(r.reasons).length > 0);
 if (failures.length > 0) {

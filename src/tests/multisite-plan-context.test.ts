@@ -90,11 +90,26 @@ describe('two-site catalog selection', () => {
 
   // EN twin: "day trip" is the catalog alias of the day plan (live EN basic-chosen-long-day-deposit got the full menu).
   it('assigns an English day trip named before the destination to the site chosen later', () => {
-    const experience = getActiveExperience(loadSkills());
+    const skills = loadSkills();
+    const experience = getActiveExperience(skills);
     const t0 = Date.now() - 60_000;
-    repos.message.addMessage({ customer_phone: phone, direction: 'inbound', message_type: 'text', body: 'I want the day trip for 2', created_at: new Date(t0).toISOString() });
+    const answer = 'I want the day trip for 2';
+    repos.message.addMessage({ customer_phone: phone, direction: 'outbound', message_type: 'text', body: 'How many of you would be traveling, so I can recommend the right plan?', created_at: new Date(t0 - 1000).toISOString() });
+    repos.message.addMessage({ customer_phone: phone, direction: 'inbound', message_type: 'text', body: answer, created_at: new Date(t0).toISOString() });
+    const fields = contextAwareExtract(answer, repos, phone, extractBookingFields(answer, experience), experience);
+    expect(fields.collected_people).toBe(2);
     repos.message.addMessage({ customer_phone: phone, direction: 'inbound', message_type: 'text', body: 'Chivor', created_at: new Date(t0 + 30_000).toISOString() });
-    expect(reconstructFromHistory(repos, phone, {}, experience).plan).toBe('basic_1d_chivor');
+    const collectedFields = reconstructFromHistory(repos, phone, { personas: fields.collected_people }, experience);
+    expect(collectedFields.plan).toBe('basic_1d_chivor');
+    const quote = assembleSystemPrompt({ skills, lang: 'en', collectedFields }).split('\nRUNTIME:').at(-1)!;
+    expect(quote).toContain('QUOTE LOCK:');
+    expect(quote).toContain('día largo, con ida y regreso el mismo día');
+    const close = assembleSystemPrompt({
+      skills, lang: 'en', collectedFields: { ...collectedFields, fecha: 'March 27' },
+      priceGiven: true, dateSelectedThisTurn: true,
+    }).split('\nRUNTIME:').at(-1)!;
+    expect(close).toContain('ESTADO DE TURNO: T3b.');
+    expect(close).toContain('ANTICIPO DE ESTE PLAN: 30%');
   });
 
   it('resolves context from a choice that follows a declined hesitation', () => {

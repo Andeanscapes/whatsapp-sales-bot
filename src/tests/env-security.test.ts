@@ -25,6 +25,12 @@ describe('production environment security', () => {
     expect(envSchema.safeParse({ ...productionEnv, FOLLOWUP_TEMPLATE_SEND_START_HOUR_BOGOTA: '0', FOLLOWUP_TEMPLATE_SEND_END_HOUR_BOGOTA: '24' }).success).toBe(true);
   });
 
+  it('rejects the persuasion dev accelerator in production', () => {
+    expect(envSchema.safeParse({ ...productionEnv, FOLLOWUP_PERSUASION_IMAGE_TYPES: 'a,b,c,d,e' }).success).toBe(false);
+    expect(envSchema.safeParse({ ...productionEnv, FOLLOWUP_DEV_PERSUASION_SECONDS: '30' }).success).toBe(false);
+    expect(envSchema.safeParse({ ...productionEnv, FOLLOWUP_PERSUASION_ENABLED: 'true' }).success).toBe(true);
+  });
+
   it('rejects placeholder production credentials', () => {
     expect(envSchema.safeParse({ ...productionEnv, WHATSAPP_VERIFY_TOKEN: 'change-me' }).success).toBe(false);
   });
@@ -160,5 +166,57 @@ describe('duplicate follow-up template warning', () => {
     warnOnDuplicateFollowupTemplates(warn);
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${oneShotKey} and ${recurringKey}`));
+  });
+});
+
+describe('LLM provider configuration', () => {
+  it('defaults every purpose to DeepSeek even when an OpenAI key is set', () => {
+    for (const NODE_ENV of ['production', 'development']) {
+      expect(envSchema.parse({ ...productionEnv, NODE_ENV, OPENAI_API_KEY: 'sk-proj-fixture' })).toMatchObject({
+        LLM_PRIMARY_MODEL: 'deepseek', LLM_ANALYZER_MODEL: 'deepseek', LLM_FOLLOWUP_MODEL: 'deepseek',
+        LLM_FALLBACK_MODEL: 'deepseek', LLM_AUTO_FAILOVER_ENABLED: true,
+      });
+    }
+    expect(envSchema.parse({ ...productionEnv, OPENAI_API_KEY: 'sk-proj-fixture', LLM_PRIMARY_MODEL: 'terra' }).LLM_PRIMARY_MODEL).toBe('terra');
+  });
+
+  it('boots on DeepSeek when OpenAI models are configured without a key', () => {
+    const parsed = envSchema.parse({ ...productionEnv, LLM_PRIMARY_MODEL: 'terra', LLM_ANALYZER_MODEL: 'luna', LLM_FOLLOWUP_MODEL: 'terra' });
+    expect(parsed).toMatchObject({ LLM_PRIMARY_MODEL: 'deepseek', LLM_ANALYZER_MODEL: 'deepseek', LLM_FOLLOWUP_MODEL: 'deepseek' });
+    expect(parsed.OPENAI_API_KEY).toBe('');
+  });
+
+  it('requires OPENAI_API_KEY when the fallback uses an OpenAI model', () => {
+    expect(envSchema.safeParse({ ...productionEnv, LLM_FALLBACK_MODEL: 'terra' }).success).toBe(false);
+    expect(envSchema.safeParse({ ...productionEnv, LLM_FALLBACK_MODEL: 'terra', OPENAI_API_KEY: 'sk-proj-fixture' }).success).toBe(true);
+  });
+
+  it('requires OPENAI_API_KEY when an experiment arm uses OpenAI', () => {
+    const experiment = { LLM_EXPERIMENT_ENABLED: 'true', LLM_EXPERIMENT_DEEPSEEK_PERCENT: '80', LLM_EXPERIMENT_LUNA_PERCENT: '10', LLM_EXPERIMENT_TERRA_PERCENT: '10' };
+    expect(envSchema.safeParse({ ...productionEnv, ...experiment }).success).toBe(false);
+    expect(envSchema.safeParse({ ...productionEnv, ...experiment, OPENAI_API_KEY: 'sk-proj-fixture' }).success).toBe(true);
+  });
+
+  it.each(['', 'oops', '-1', '101', '1.5'])('rejects invalid experiment weight %s even when defaults would total 100', value => {
+    expect(envSchema.safeParse({ ...productionEnv, LLM_EXPERIMENT_LUNA_PERCENT: value }).success).toBe(false);
+  });
+
+  it('rejects experiment percentages that do not total 100', () => {
+    expect(envSchema.safeParse({
+      ...productionEnv, OPENAI_API_KEY: 'sk-proj-fixture', LLM_EXPERIMENT_ENABLED: 'true',
+      LLM_EXPERIMENT_DEEPSEEK_PERCENT: '50', LLM_EXPERIMENT_LUNA_PERCENT: '30', LLM_EXPERIMENT_TERRA_PERCENT: '30',
+    }).success).toBe(false);
+  });
+
+  it('rejects an unknown model alias', () => {
+    expect(envSchema.safeParse({ ...productionEnv, LLM_PRIMARY_MODEL: 'gpt-5.5' }).success).toBe(false);
+  });
+
+  it.each(['http://api.openai.com/v1', 'https://openai.example.com/v1'])('rejects unsafe OpenAI endpoint %s', OPENAI_BASE_URL => {
+    expect(envSchema.safeParse({ ...productionEnv, OPENAI_BASE_URL }).success).toBe(false);
+  });
+
+  it('rejects a placeholder OpenAI key in production', () => {
+    expect(envSchema.safeParse({ ...productionEnv, OPENAI_API_KEY: 'change-me' }).success).toBe(false);
   });
 });

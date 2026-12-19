@@ -18,8 +18,8 @@ const { mockAnalyzeLead } = vi.hoisted(() => ({
   mockAnalyzeLead: vi.fn<() => Promise<LeadAnalysis | null>>(() => Promise.resolve(null)),
 }));
 
-vi.mock('../services/llm/deepseek-llm-client.js', () => ({
-  DeepSeekLlmClient: vi.fn().mockImplementation(function () {
+vi.mock('../services/llm/routed-llm-client.js', () => ({
+  RoutedLlmClient: vi.fn().mockImplementation(function () {
     return { complete: mockComplete };
   }),
 }));
