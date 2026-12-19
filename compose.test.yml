@@ -5,6 +5,10 @@ services:
       driver: none
     # No auto-restart in test mode
     restart: "no"
+    # Lets a dev bot reach a local model server on the host (Ollama, LM Studio, vLLM)
+    # as http://host.docker.internal:<port>/v1, on Linux as well as macOS.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       # Isolated test DB — never touches prod bot-data volume
       SQLITE_PATH: /data/bot-test.sqlite

@@ -2,6 +2,7 @@ import { env } from '../config/env.js';
 import type { DailyStats, LineLeadCount } from '../db/repositories/types.js';
 import { getLineById } from '../services/lead-routing.js';
 import { getReportExcludedPhones } from '../services/report-exclusions.js';
+import { modelCostLines } from './report.command.js';
 import type { CommandContext } from './index.js';
 
 function lineLabel(lineId: string): string {
@@ -76,5 +77,6 @@ export async function statsHandler(ctx: CommandContext): Promise<string> {
   const excluded = getReportExcludedPhones();
   const stats = ctx.repos.stats.getPeriodStats(period.label, period.sinceIso, period.untilIso, env.HOT_LEAD_THRESHOLD, excluded);
   const byLine = ctx.repos.stats.getLeadCountsByLineForPeriod(period.sinceIso, period.untilIso, env.HOT_LEAD_THRESHOLD, excluded);
-  return formatStats(stats, byLine, period.label);
+  const models = ctx.repos.llm.getServedModelStats(period.sinceIso, period.untilIso, excluded);
+  return [formatStats(stats, byLine, period.label), ...modelCostLines(models)].join('\n');
 }

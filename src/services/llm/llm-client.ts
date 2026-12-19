@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { LlmAttemptMeta, LlmLogContext, LlmRoute } from './llm-router.js';
 
 const salesPhaseSchema = z.enum([
   'greeting', 'discovery', 'value', 'pricing', 'objection', 'closing',
@@ -56,11 +57,15 @@ export interface LlmTokens {
 export interface LlmResult {
   turn: LlmTurn;
   tokens: LlmTokens;
+  /** Which model actually produced `turn` (provider, alias, attempt). */
+  llm?: LlmAttemptMeta;
 }
 
 export interface LlmAttempt {
   tokens: LlmTokens;
   success: boolean;
+  /** Provider attempt metadata; absent only when no provider was called. */
+  llm?: LlmAttemptMeta;
 }
 
 export interface LlmClientInput {
@@ -69,6 +74,11 @@ export interface LlmClientInput {
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   lang?: 'es' | 'en';
   onAttempt?: (attempt: LlmAttempt) => void;
+  /** Resolved model route; defaults to the env route for customer replies. */
+  route?: LlmRoute;
+  /** Re-checked before each provider attempt. */
+  canAttempt?: () => boolean;
+  logContext?: LlmLogContext;
 }
 
 export interface LlmClient {

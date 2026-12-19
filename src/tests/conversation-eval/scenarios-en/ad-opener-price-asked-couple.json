@@ -140,7 +140,7 @@
       "weight": 2,
       "critical": false,
       "patterns": [
-        "on your own|on you\\b|own (car|bike|transport)|your own (car|bike|transport)"
+        "on your own|on you\\b|own (car|bike|transport)|your own (car|bike|transport)|independently|(?:arrange|make) your own (?:way|trip|journey)|your own (?:journey|trip)"
       ]
     },
     {

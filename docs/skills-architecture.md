@@ -51,9 +51,10 @@ Implementation: `src/services/skills-prompt-assembly.ts` — sole prompt builder
 4. **Business facts via registry only.** Access via `product-registry.ts` + `dynamicData`; never hardcode prices, dates, or plan names in TypeScript.
 5. **Prompt skills carry no commercial literals.** `npm run validate:prompt` enforces zero prices/phones/experience-ids in skill MD files and referent packs.
 6. **Skills JSON is the single source of truth.** Edit `andean-scapes.skill.json` or `dynamic.json` for facts; never the TypeScript prompt builder.
-7. **Conversational replies are natural-inbound only.** Automated outbound is limited to the three gated paths in `followup-service.ts` (see AGENTS.md for the switch/timing/consent table):
+7. **Conversational replies are natural-inbound only.** Automated outbound is limited to the four gated paths in `followup-service.ts` (see AGENTS.md for the switch/timing/consent table):
    - **One-shot post-24h template** and **recurring template** — Meta-approved bodies, no LLM. They do not touch prompt assembly.
-   - **Consent ask** — free-form, sent inside the 24h window, and the **only** outbound whose text the model writes. It goes through `assembleSystemPrompt({ proactiveMode: 'consent_ask' })`, so the copy still lives in `whatsapp-sales.skill.md` (§PERMISO-SEGUIMIENTO) and never in TypeScript. The engine may only validate the draft and strip `[[FOLLOWUP_CONSENT]]`; it must never repair, prepend or substitute copy.
+   - **Post-quote persuasion** — `proactiveMode: 'persuasion'` invokes §SEGUIMIENTO-PERSUASIVO for up to two independent captions after WhatsApp accepts the quote. Sent before the consent ask (owner decision 2026-12-18); never while an ask is pending or after a decline/revocation. Meta's inbound timestamp controls the free-form window.
+   - **Consent ask** — free-form, sent inside the 24h window. It goes through `assembleSystemPrompt({ proactiveMode: 'consent_ask' })`, so the copy still lives in `whatsapp-sales.skill.md` (§PERMISO-SEGUIMIENTO) and never in TypeScript. The engine may only validate the draft and strip `[[FOLLOWUP_CONSENT]]`; it must never repair, prepend or substitute copy.
 
      Two shape rules exist because marker compliance is model-bound, not
      promptable (measured 59–80% first-attempt; corrective retries do **not**
@@ -69,7 +70,7 @@ Implementation: `src/services/skills-prompt-assembly.ts` — sole prompt builder
        ask, which burns the single free-form message the window allows and lets a
        bare "sí" to a *sales* question activate marketing consent.
 
-   Free-form sales nudges, score-band/date/cold-loop template tracks, and the old multi-track stack stay removed. Never add a fourth outbound path without a fresh design.
+   Free-form sales nudges, score-band/date/cold-loop template tracks, and the old multi-track stack stay removed. The post-quote persuasion (AGENTS.md invariant 10) is the fourth path; never add a fifth without a fresh design.
 8. **QUOTE LOCK for group totals.** When people + settled plan are known, assembly injects the authorized plan total. Skills must copy it; never rebuild totals from unit rates or 3/4-person patterns for 5+.
    It also supplies a calculated per-person equivalent for groups, beside the total.
    The equivalent is total divided by group size, including quoted transport; it is
@@ -112,6 +113,23 @@ These functions in `response-engine.ts` are allowed to run before or after the L
 - Follow-up consent yes/no classification (`whatsapp-webhook.route.ts`, only while the
   subscription is `pending`) → records the decision, then lets the message flow to the
   LLM unchanged. It produces no copy; anything ambiguous is left untouched.
+
+### First-quote photo pair
+
+`assembleReplyPrompt` returns the system prompt and its optional `quotePhoto` selection
+together. Only the selected draft's cue can authorize the two-caption exception to
+the normal gallery rule. On first selection, the card carries the adventure and price;
+the matching `[[FOTOS:…]]` photo carries comfort, logistics and the closing question.
+Overnight plans use the site's lodging theme; day plans use their own gallery theme.
+An explicit photo request keeps normal gallery priority.
+
+`splitQuoteCaptions` separates the validated text at an existing boundary, never
+rewriting it. If the second part is only a question, keep the full reply on the card.
+Check each caption against the WhatsApp limit and claim both images before sending.
+On definite failure, fall back to text only for the unsent content; uncertain sends
+are never repeated. Bridge takeover cancels remaining photos, preserving the text.
+Each caption matches its own transcript and replay row. Both link to one `ai_usage`
+generation, counted once in model and experiment reports.
 
 ### Post-LLM (LLM owns reply text — no copy injection)
 The engine sends the LLM's reply **byte-for-byte** after a successful call. All
@@ -320,7 +338,7 @@ An unmapped plan is cleared without changing conversation mode or team assignmen
 ## Prompt size budget
 
 The assembled system prompt is sent on **every** turn, plus recent history and the latest inbound,
-so skill and JSON-pack growth is a recurring per-message cost. `DeepSeekLlmClient` keeps the newest
+so skill and JSON-pack growth is a recurring per-message cost. `RoutedLlmClient` keeps the newest
 complete history messages within both `DEEPSEEK_HISTORY_MAX_CHARS` and the configured model context
 window; it never slices a message. `npm run measure:prompt` reserves history, current-message, and
 output tokens and fails if their projected sum exceeds `DEEPSEEK_CONTEXT_WINDOW_TOKENS`

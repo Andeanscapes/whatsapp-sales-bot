@@ -1,5 +1,14 @@
 import { z } from 'zod';
 import dotenv from 'dotenv';
+import {
+  BUILT_IN_LLM_ALIASES,
+  modelAlias,
+  type ModelAlias,
+  buildLlmRegistry,
+  llmRegistryAliases,
+  parseExperimentWeights,
+  type LlmRegistry,
+} from './llm-registry.js';
 
 dotenv.config({ path: process.env.ENV_FILE ?? '.env.dev' });
 
@@ -23,6 +32,18 @@ const deepseekBaseUrlSchema = z.string().url().refine(value => {
   const url = new URL(value);
   return url.protocol === 'https:' && url.hostname === 'api.deepseek.com';
 }, 'DEEPSEEK_BASE_URL must use https://api.deepseek.com');
+const openaiBaseUrlSchema = z.string().url().refine(value => {
+  const url = new URL(value);
+  return url.protocol === 'https:' && url.hostname === 'api.openai.com';
+}, 'OPENAI_BASE_URL must use https://api.openai.com');
+export const LLM_MODEL_ALIAS_VALUES = BUILT_IN_LLM_ALIASES;
+const experimentPercent = z.union([z.number(), z.string().trim().regex(/^\d+$/).transform(Number)]).pipe(z.number().int().min(0).max(100));
+// Any alias the catalog knows (built-in, LLM_CUSTOM_* or LLM_MODELS_*); membership is checked below.
+const llmModelAliasSchema = z.string().trim().toLowerCase().pipe(modelAlias).transform((alias): ModelAlias => alias);
+const llmFallbackSchema = z.union([z.literal('none'), llmModelAliasSchema]);
+const OPENAI_ALIASES = new Set<string>(['luna', 'terra']);
+const optionalNumber = z.preprocess(value => (value === '' || value === undefined ? undefined : value), z.coerce.number().nonnegative().optional());
+const optionalPositiveInt = z.preprocess(value => (value === '' || value === undefined ? undefined : value), z.coerce.number().int().positive().optional());
 export const envSchema = z.object({
   APP_VERSION: z.string().default('1.0'),
   NODE_ENV: z.enum(['production', 'development', 'test']).default('production'),
@@ -63,7 +84,8 @@ export const envSchema = z.object({
   BRIDGE_FLOW: z.coerce.number().refine(n => n >= 0 && n <= 100, 'must be 0-100').catch(-1),
   BRIDGE_SCORE_THRESHOLD: z.coerce.number().refine(n => n >= 0 && n <= 100, 'must be 0-100').catch(75),
   AI_ENABLED: boolSchema.default(true),
-  DEEPSEEK_API_KEY: z.string().min(1),
+  // Required whenever a route can reach DeepSeek (the default); see the refine below.
+  DEEPSEEK_API_KEY: z.string().default(''),
   DEEPSEEK_BASE_URL: deepseekBaseUrlSchema.default('https://api.deepseek.com'),
   // `deepseek-v4-flash` was retired 2026-09-10 and is only temporarily routed to V4.1-Flash.
   // `deepseek-flash` follows DeepSeek's updates; the served version is logged on change.
@@ -84,8 +106,68 @@ export const envSchema = z.object({
   DEEPSEEK_INPUT_CACHE_HIT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(0.006),
   DEEPSEEK_OUTPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(1.20),
 
-  DAILY_AI_BUDGET_USD: z.coerce.number().positive().catch(2.00),
-  MONTHLY_AI_BUDGET_USD: z.coerce.number().positive().catch(30.00),
+  // OpenAI (Responses API). Optional: required only when a route, the fallback or the
+  // experiment selects `luna` or `terra`. One project key serves both models.
+  OPENAI_API_KEY: z.string().default(''),
+  OPENAI_BASE_URL: openaiBaseUrlSchema.default('https://api.openai.com/v1'),
+  OPENAI_LUNA_MODEL: z.string().min(1).default('gpt-6-luna'),
+  OPENAI_TERRA_MODEL: z.string().min(1).default('gpt-6.1-terra'),
+  // `none` keeps latency and cost close to a chat model; the sales prompt does the reasoning.
+  OPENAI_REASONING_EFFORT: z.enum(['none', 'low', 'medium', 'high']).catch('none'),
+  // Uncached input defaults to the cache-WRITE rate (1.25x) so the budget never under-counts.
+  OPENAI_LUNA_INPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(0.125),
+  OPENAI_LUNA_CACHED_INPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(0.01),
+  OPENAI_LUNA_OUTPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(0.50),
+  OPENAI_TERRA_INPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(1.25),
+  OPENAI_TERRA_CACHED_INPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(0.05),
+  OPENAI_TERRA_OUTPUT_COST_PER_MILLION_USD: z.coerce.number().nonnegative().catch(5.00),
+  // Provider share of the global AI budget. Exceeding it routes OpenAI traffic to the fallback.
+  OPENAI_DAILY_BUDGET_USD: z.coerce.number().nonnegative().catch(3.00),
+  OPENAI_MONTHLY_BUDGET_USD: z.coerce.number().nonnegative().catch(85.00),
+
+  // One extra model with no code change (alias `custom`). LLM_CUSTOM_PROVIDER is a preset
+  // (openrouter, qwen, moonshot, zhipu, minimax, ollama, lmstudio, vllm) or use BASE_URL.
+  // Prices are required for a non-local endpoint; a local one needs its context window.
+  LLM_CUSTOM_MODEL: z.string().default(''),
+  LLM_CUSTOM_PROVIDER: z.string().default(''),
+  LLM_CUSTOM_BASE_URL: z.string().default(''),
+  LLM_CUSTOM_API_KEY: z.string().default(''),
+  LLM_CUSTOM_INPUT_COST_PER_MILLION_USD: optionalNumber,
+  LLM_CUSTOM_CACHED_INPUT_COST_PER_MILLION_USD: optionalNumber,
+  LLM_CUSTOM_OUTPUT_COST_PER_MILLION_USD: optionalNumber,
+  LLM_CUSTOM_CONTEXT_WINDOW_TOKENS: optionalPositiveInt,
+  LLM_CUSTOM_MAX_OUTPUT_TOKENS: optionalPositiveInt,
+  LLM_CUSTOM_EXTRA_BODY_JSON: z.string().default(''),
+  LLM_CUSTOM_DAILY_BUDGET_USD: optionalNumber,
+  LLM_CUSTOM_MONTHLY_BUDGET_USD: optionalNumber,
+  // Any number of extra models: a JSON file path and/or inline JSON (docs/llm-providers.md).
+  LLM_MODELS_FILE: z.string().default(''),
+  LLM_MODELS_JSON: z.string().default(''),
+
+  // Model routing by purpose: deepseek | luna | terra | custom | a registry alias.
+  LLM_PRIMARY_MODEL: llmModelAliasSchema.default('deepseek'),
+  LLM_FALLBACK_MODEL: llmFallbackSchema.default('deepseek'),
+  LLM_ANALYZER_MODEL: llmModelAliasSchema.default('deepseek'),
+  LLM_FOLLOWUP_MODEL: llmModelAliasSchema.default('deepseek'),
+  LLM_AUTO_FAILOVER_ENABLED: boolSchema.default(true),
+  LLM_FETCH_TIMEOUT_MS: z.coerce.number().int().positive().max(30_000).default(30_000),
+  LLM_ANALYZER_TIMEOUT_MS: z.coerce.number().int().positive().max(15_000).default(15_000),
+  LLM_FAILURE_THRESHOLD: z.coerce.number().int().positive().catch(3),
+  LLM_RECOVERY_COOLDOWN_SECONDS: z.coerce.number().int().positive().catch(300),
+  LLM_BUDGET_ALERT_PERCENT: z.coerce.number().int().min(1).max(100).catch(80),
+
+  // Sticky per-customer A/B experiment on the customer reply model.
+  LLM_EXPERIMENT_ENABLED: boolSchema.default(false),
+  LLM_EXPERIMENT_ID: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i, 'LLM_EXPERIMENT_ID must be 1-64 chars: letters, digits, . _ -').default('sales-model-v1'),
+  LLM_EXPERIMENT_DEEPSEEK_PERCENT: experimentPercent.default(100),
+  LLM_EXPERIMENT_LUNA_PERCENT: experimentPercent.default(0),
+  LLM_EXPERIMENT_TERRA_PERCENT: experimentPercent.default(0),
+  // Any arms, e.g. `deepseek:80,qwen:20`. Empty keeps the three percentages above.
+  LLM_EXPERIMENT_WEIGHTS: z.string().default(''),
+  LLM_EXPERIMENT_NEW_CUSTOMERS_ONLY: boolSchema.default(true),
+
+  DAILY_AI_BUDGET_USD: z.coerce.number().positive().catch(5.00),
+  MONTHLY_AI_BUDGET_USD: z.coerce.number().positive().catch(110.00),
   // Counts `reply` calls only (incl. corrective retries); analyzer/follow-up calls are capped globally.
   MAX_AI_CALLS_PER_CUSTOMER_PER_DAY: z.coerce.number().int().positive().catch(50),
   MAX_AI_CALLS_GLOBAL_PER_DAY: z.coerce.number().int().positive().catch(1500),
@@ -179,6 +261,21 @@ export const envSchema = z.object({
    */
   FOLLOWUP_TEMPLATE_IMAGE_TYPE: z.string().default(''),
 
+  // --- Post-quote persuasion (free-form, LLM-written photo captions, inside the 24h window) ---
+  // Its own switch: never alias it with the consent ask or the template paths.
+  FOLLOWUP_PERSUASION_ENABLED: boolSchema.default(false),
+  /** Legacy setting name; measured from the accepted quote, not the inbound. */
+  FOLLOWUP_PERSUASION_HOURS_AFTER_INBOUND: z.coerce.number().int().min(1).max(23).catch(1),
+  /** Dev-only: seconds instead of hours. Rejected in production. */
+  FOLLOWUP_DEV_PERSUASION_SECONDS: z.coerce.number().int().nonnegative().catch(0),
+  /**
+   * Ordered gallery themes, one photo per slot (e.g. `mine,hotel`). Feed
+   * vocabulary lives here, not in TypeScript. On a plan without a night the lodging
+   * theme becomes the plan's own gallery theme.
+   */
+  FOLLOWUP_PERSUASION_IMAGE_TYPES: z.string().refine(value => value.split(',').length <= 2,
+    'At most two persuasion photos').default(''),
+
   // --- Stages 3-4: recurring approved template (allowed OUTSIDE the 24h window) ---
   FOLLOWUP_RECURRING_ENABLED: boolSchema.default(false),
   /** First production interval; later intervals multiply by 3 (1, 3, 9, 27…). */
@@ -250,6 +347,21 @@ export const envSchema = z.object({
   META_CAPI_ACCESS_TOKEN: z.string().default(''),
   META_CAPI_DATASET_ID: z.string().default(''),
   META_CAPI_TEST_EVENT_CODE: z.string().default(''),
+}).transform((value, ctx) => {
+  const { registry, errors } = buildLlmRegistry(value);
+  for (const message of errors) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: ['LLM_MODELS'] });
+  }
+  const withRegistry: typeof value & { LLM_REGISTRY: LlmRegistry } = { ...value, LLM_REGISTRY: registry };
+  // Only the two legacy OpenAI aliases have an implicit startup fallback.
+  const keyless = (alias: ModelAlias): ModelAlias =>
+    OPENAI_ALIASES.has(alias) && !value.OPENAI_API_KEY.trim() ? 'deepseek' : alias;
+  return {
+    ...withRegistry,
+    LLM_PRIMARY_MODEL: keyless(value.LLM_PRIMARY_MODEL),
+    LLM_ANALYZER_MODEL: keyless(value.LLM_ANALYZER_MODEL),
+    LLM_FOLLOWUP_MODEL: keyless(value.LLM_FOLLOWUP_MODEL),
+  };
 }).superRefine((value, ctx) => {
   // An enabled sender with no credentials would fail every event silently.
   if (value.META_CAPI_ENABLED && (value.META_CAPI_ACCESS_TOKEN.trim() === '' || value.META_CAPI_DATASET_ID.trim() === '')) {
@@ -263,7 +375,61 @@ export const envSchema = z.object({
       path: ['FOLLOWUP_TEMPLATE_SEND_START_HOUR_BOGOTA'],
     });
   }
+  const knownAliases = new Set<string>(llmRegistryAliases(value.LLM_REGISTRY));
+  const routes: Array<[string, string]> = [
+    ['LLM_PRIMARY_MODEL', value.LLM_PRIMARY_MODEL],
+    ['LLM_ANALYZER_MODEL', value.LLM_ANALYZER_MODEL],
+    ['LLM_FOLLOWUP_MODEL', value.LLM_FOLLOWUP_MODEL],
+  ];
+  if (value.LLM_FALLBACK_MODEL !== 'none') routes.push(['LLM_FALLBACK_MODEL', value.LLM_FALLBACK_MODEL]);
+  // An OpenAI fallback or experiment arm without a key is an explicit misconfiguration.
+  const keyedRoutes: Array<[string, string]> = value.LLM_FALLBACK_MODEL !== 'none' ? [['LLM_FALLBACK_MODEL', value.LLM_FALLBACK_MODEL]] : [];
+  const weights = parseExperimentWeights(value.LLM_EXPERIMENT_WEIGHTS, {
+    deepseek: value.LLM_EXPERIMENT_DEEPSEEK_PERCENT,
+    luna: value.LLM_EXPERIMENT_LUNA_PERCENT,
+    terra: value.LLM_EXPERIMENT_TERRA_PERCENT,
+  });
+  if (typeof weights === 'string') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `LLM_EXPERIMENT_WEIGHTS: ${weights}`, path: ['LLM_EXPERIMENT_WEIGHTS'] });
+  } else if (value.LLM_EXPERIMENT_ENABLED) {
+    const legacyKey = (alias: string): string => `LLM_EXPERIMENT_${alias.toUpperCase()}_PERCENT`;
+    const weightKey = value.LLM_EXPERIMENT_WEIGHTS.trim() ? (): string => 'LLM_EXPERIMENT_WEIGHTS' : legacyKey;
+    for (const [alias, percent] of Object.entries(weights)) {
+      if (percent <= 0) continue;
+      routes.push([weightKey(alias), alias]);
+      keyedRoutes.push([weightKey(alias), alias]);
+    }
+    const total = Object.values(weights).reduce((sum, percent) => sum + percent, 0);
+    if (total !== 100) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `LLM_EXPERIMENT_*_PERCENT must total 100 (got ${total})`, path: ['LLM_EXPERIMENT_ENABLED'] });
+    }
+  }
+  if (value.LLM_EXPERIMENT_WEIGHTS.trim() && (value.LLM_EXPERIMENT_DEEPSEEK_PERCENT !== 100 || value.LLM_EXPERIMENT_LUNA_PERCENT > 0 || value.LLM_EXPERIMENT_TERRA_PERCENT > 0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Use LLM_EXPERIMENT_WEIGHTS or the LLM_EXPERIMENT_*_PERCENT variables, not both', path: ['LLM_EXPERIMENT_WEIGHTS'] });
+  }
+  for (const [key, alias] of routes) {
+    if (!knownAliases.has(alias)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${key}: unknown model "${alias}" (known: ${[...knownAliases].join(', ')})`, path: [key] });
+    }
+  }
+  for (const [key, alias] of keyedRoutes) {
+    if (OPENAI_ALIASES.has(alias) && value.OPENAI_API_KEY.trim() === '') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `OPENAI_API_KEY is required when ${key} uses ${alias}`, path: [key] });
+    }
+  }
+  // DeepSeek stays the floor for any unconfigured route; only a setup that never reaches
+  // it (e.g. local-only with LLM_FALLBACK_MODEL=none) may leave its key empty.
+  const usesDeepSeek = routes.some(([, alias]) => alias === 'deepseek'
+    || value.LLM_REGISTRY.models.some(model => model.alias === alias && model.provider === 'deepseek'));
+  if (value.AI_ENABLED && usesDeepSeek && value.DEEPSEEK_API_KEY.trim() === '') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'DEEPSEEK_API_KEY is required while a route or the fallback uses DeepSeek', path: ['DEEPSEEK_API_KEY'] });
+  }
   if (value.NODE_ENV !== 'production') return;
+  for (const key of ['OPENAI_API_KEY', 'LLM_CUSTOM_API_KEY'] as const) {
+    if (value[key].trim() !== '' && /^(change-me|test)$/i.test(value[key].trim())) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${key} must not use a placeholder in production`, path: [key] });
+    }
+  }
   for (const key of PRODUCTION_SECRET_KEYS) {
     if (/^(change-me|test)$/i.test(value[key])) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${key} must not use a placeholder in production`, path: [key] });
@@ -284,6 +450,9 @@ export const envSchema = z.object({
   }
   if (value.FOLLOWUP_DEV_CONSENT_SECONDS > 0) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'FOLLOWUP_DEV_CONSENT_SECONDS must be 0 in production', path: ['FOLLOWUP_DEV_CONSENT_SECONDS'] });
+  }
+  if (value.FOLLOWUP_DEV_PERSUASION_SECONDS > 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'FOLLOWUP_DEV_PERSUASION_SECONDS must be 0 in production', path: ['FOLLOWUP_DEV_PERSUASION_SECONDS'] });
   }
   if (value.FOLLOWUP_DEV_RECURRING_SECONDS > 0) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'FOLLOWUP_DEV_RECURRING_SECONDS must be 0 in production', path: ['FOLLOWUP_DEV_RECURRING_SECONDS'] });

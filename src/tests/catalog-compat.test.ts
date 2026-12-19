@@ -35,9 +35,9 @@ const LEVEL_PATH = { experience: '', site: '\\.sites\\.[^.]+', plan: '\\.sites\\
 describe('catalog fields newer than the production bot', () => {
   // The fixture mirrors the approved video links (tests and the live eval read them); the
   // shared-facts fields stay out so the 2.5.1 fallback wording keeps its coverage.
-  it('the committed fixture carries only the video-link, pricing and arrival-night add-on fields, and this code loads it', () => {
+  it('the committed fixture carries only the video-link, site quote-value, pricing and arrival-night add-on fields, and this code loads it', () => {
     const found = findFieldsNewerThanProdBot(read(FIXTURE));
-    for (const path of found) expect(path).toMatch(/\.(?:cultureReels|reels|pricing\.calculation=couple_half_from_three|pricing\.maxQuotedPeople|addons\.arrival_night\.(?:pricing|depositApplies|selectionAliases)) \(needs /);
+    for (const path of found) expect(path).toMatch(/\.(?:cultureReels|reels|quoteValue|pricing\.calculation=couple_half_from_three|pricing\.maxQuotedPeople|addons\.arrival_night\.(?:pricing|depositApplies|selectionAliases)) \(needs /);
     // The arrival night is the only add-on with fields older bots reject.
     expect(found.filter(path => path.includes('.addons.'))).toEqual(expect.arrayContaining([expect.stringContaining('.addons.arrival_night.pricing (needs ')]));
     expect(dynamicDataSchema.safeParse(read(FIXTURE)).success).toBe(true);

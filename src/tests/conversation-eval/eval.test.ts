@@ -21,8 +21,8 @@ const { mockAnalyzeLead } = vi.hoisted(() => ({
   mockAnalyzeLead: vi.fn<(input: AnalyzerInput) => Promise<LeadAnalysis | null>>(() => Promise.resolve(null)),
 }));
 
-vi.mock('../../services/llm/deepseek-llm-client.js', () => ({
-  DeepSeekLlmClient: vi.fn().mockImplementation(function () {
+vi.mock('../../services/llm/routed-llm-client.js', () => ({
+  RoutedLlmClient: vi.fn().mockImplementation(function () {
     return { complete: mockLlmComplete };
   }),
 }));
@@ -151,6 +151,26 @@ describe('Conversation Quality Eval V2', () => {
     try {
       await runTurn(ctx, { user: 'Hola', mockReply: '¿Cuántas personas viajarían?', replay: true }, 1, mode);
       expect(mockLlmComplete).toHaveBeenCalledTimes(mode === 'live' ? 0 : 1);
+    } finally {
+      ctx.destroy();
+    }
+  });
+
+  it.each(['scenarios', 'scenarios-en'])('keeps a replay after the live opener across a return gap (%s)', async dir => {
+    const scenario = loadScenarios(join(__dirname, dir)).find(item => item.id === 'returning-r01-after-c01')!;
+    const [opener, group, returning] = scenario.turns;
+    const ctx = createRunContext({ phoneSuffix: 902 });
+    mockLlmComplete.mockReset();
+    mockAnalyzeLead.mockReset();
+    mockLlmComplete.mockResolvedValueOnce(defaultMockResult(opener.mockReply))
+      .mockResolvedValueOnce(defaultMockResult(returning.mockReply));
+    try {
+      await runTurn(ctx, opener, 1, 'live');
+      await runTurn(ctx, group, 2, 'live');
+      expect(ctx.repos.message.getLastOutboundTextBody(ctx.customerPhone)).toBe(group.mockReply);
+      await runTurn(ctx, returning, 3, 'live');
+      const prompt = mockLlmComplete.mock.calls.at(-1)?.[0].systemPrompt;
+      expect(prompt).toMatch(/REGRESO: hace 78 días[^\n]*plan=CORE[^\n]*personas=4/);
     } finally {
       ctx.destroy();
     }

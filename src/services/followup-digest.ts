@@ -9,6 +9,9 @@ import {
   consentThresholdMs,
   devAllowlist,
   nextTemplateSendAt,
+  persuasionDueAt,
+  persuasionThresholdMs,
+  PERSUASION_COOLDOWN_MS,
   parseStoredTimestamp,
   recurringDueBeforeIso,
   recurringMinSilenceMs,
@@ -56,7 +59,7 @@ const MAX_LISTED_ENTRIES = 12;
  */
 const MAX_TELEGRAM_TEXT_CHARS = 4000;
 
-export type DigestPath = 'one_shot' | 'consent_ask' | 'recurring';
+export type DigestPath = 'one_shot' | 'consent_ask' | 'recurring' | 'persuasion';
 
 export interface ScheduledFollowup {
   phone: string;
@@ -77,6 +80,8 @@ export interface SentFollowup {
   uncertain: boolean;
   /** An inbound arrived after the send. */
   answered: boolean;
+  booked?: boolean;
+  optedOut?: boolean;
   /** For consent asks: what the customer's answer resolved to. */
   consentOutcome?: 'active' | 'declined' | 'pending' | 'revoked' | 'unasked';
 }
@@ -280,11 +285,19 @@ function attributeAnswers(repos: Repositories, sent: SentFollowup[]): void {
   for (const [phone, items] of sendsByPhone) {
     const inbounds = inboundByPhone.get(phone) ?? [];
     const ordered = [...items].sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
+    const trackPhotos = items.some(item => item.path === 'persuasion');
+    const booked = trackPhotos && repos.conversation.getByPhone(phone)?.converted_at;
+    const stopped = trackPhotos && repos.optOut.getLastOptOutAt(phone);
     for (const [index, item] of ordered.entries()) {
       const from = item.sentAt.getTime();
       // The last send of the window has no upper bound: any later reply counts.
       const until = index + 1 < ordered.length ? ordered[index + 1].sentAt.getTime() : Number.POSITIVE_INFINITY;
       item.answered = inbounds.some(at => at > from && at < until);
+      if (item.path === 'persuasion') {
+        const follows = (at: string) => parseStoredTimestamp(at) > from && parseStoredTimestamp(at) < until;
+        item.booked = !!booked && follows(booked);
+        item.optedOut = !!stopped && follows(stopped);
+      }
     }
   }
 }
@@ -377,7 +390,23 @@ export function buildFollowupDigest(
   // retrospective; projecting into the past would invent opportunities that the
   // sender never had.
   const dayIsOver = referenceMs >= endMs;
+  const photos: ScheduledFollowup[] = [];
+  if (!dayIsOver && env.FOLLOWUP_PERSUASION_ENABLED && env.SEND_IMAGES_ENABLED && !repos.isPaused()) {
+    const candidates = repos.conversation.listPersuasionCandidates({
+      allowlist, maxAttempts: env.FOLLOWUP_MAX_ATTEMPTS, limit: -1,
+      silentSinceIso: new Date(endMs - persuasionThresholdMs()).toISOString(),
+      windowExpiryIso: new Date(span.reachableFromMs - FREE_FORM_WINDOW_MS).toISOString(),
+      cooldownSinceIso: new Date(referenceMs - PERSUASION_COOLDOWN_MS).toISOString(),
+    });
+    for (const row of candidates) {
+      const due = persuasionDueAt(row.quote_at, row.anchor_at, span.reachableFromMs, row.subscription_status);
+      if (due !== null && due < endMs) {
+        photos.push({ phone: row.customer_phone, path: 'persuasion', dueAt: new Date(due), overdue: due <= referenceMs });
+      }
+    }
+  }
   const scheduled = dayIsOver ? [] : [
+    ...photos,
     ...(env.ALLOW_FOLLOWUP_TEMPLATE ? projectOneShot(repos, span, allowlist) : []),
     ...(env.FOLLOWUP_CONSENT_ASK_ENABLED ? projectConsentAsk(repos, span, allowlist) : []),
     ...(env.FOLLOWUP_RECURRING_ENABLED ? projectRecurring(repos, span, allowlist) : []),
@@ -387,6 +416,7 @@ export function buildFollowupDigest(
     ...collectOneShotSends(repos, window),
     ...collectSubscriptionSends(repos, 'consent_ask', 'consent_ask', window),
     ...collectSubscriptionSends(repos, 'recurring', 'recurring', window),
+    ...collectSubscriptionSends(repos, 'persuasion', 'persuasion', window),
   ].sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
 
   // Both run over the whole set: one batched read each instead of two per row.
@@ -402,6 +432,7 @@ const PATH_LABEL: Record<DigestPath, string> = {
   one_shot: 'template 24h',
   consent_ask: 'permiso',
   recurring: 'recurrente',
+  persuasion: 'fotos poscotización',
 };
 
 function formatDay(day: CalendarDate): string {
@@ -426,7 +457,7 @@ function formatBogotaClock(instant: Date, reportedDay: CalendarDate): string {
 }
 
 function countBy(items: { path: DigestPath }[]): Record<DigestPath, number> {
-  const counts: Record<DigestPath, number> = { one_shot: 0, consent_ask: 0, recurring: 0 };
+  const counts: Record<DigestPath, number> = { one_shot: 0, consent_ask: 0, recurring: 0, persuasion: 0 };
   for (const item of items) counts[item.path] += 1;
   return counts;
 }
@@ -441,7 +472,7 @@ function renderScheduled(digest: FollowupDigest): string[] {
   const counts = countBy(digest.scheduled);
   lines.push(
     `${digest.scheduled.length} en total — `
-    + `template 24h: ${counts.one_shot} · permiso: ${counts.consent_ask} · recurrente: ${counts.recurring}`,
+    + `template 24h: ${counts.one_shot} · permiso: ${counts.consent_ask} · recurrente: ${counts.recurring} · fotos: ${counts.persuasion}`,
   );
 
   for (const item of digest.scheduled.slice(0, MAX_LISTED_ENTRIES)) {
@@ -467,9 +498,11 @@ function renderSent(digest: FollowupDigest): string[] {
   const counts = countBy(digest.sent);
   lines.push(
     `${digest.sent.length} en total — `
-    + `template 24h: ${counts.one_shot} · permiso: ${counts.consent_ask} · recurrente: ${counts.recurring}`,
+    + `template 24h: ${counts.one_shot} · permiso: ${counts.consent_ask} · recurrente: ${counts.recurring} · fotos: ${counts.persuasion}`,
   );
   lines.push(`contestaron: ${answered.length} · sin responder: ${digest.sent.length - answered.length}`);
+  const photos = digest.sent.filter(item => item.path === 'persuasion');
+  if (photos.length) lines.push(`Tras fotos: respuestas ${photos.filter(p => p.answered).length} · reservas ${photos.filter(p => p.booked).length} · bajas ${photos.filter(p => p.optedOut).length}`);
 
   const uncertain = digest.sent.filter(item => item.uncertain).length;
   // Terminal by design: Meta may have accepted these, so they are never retried.

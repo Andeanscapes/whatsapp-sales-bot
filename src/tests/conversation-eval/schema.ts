@@ -163,6 +163,7 @@ const outputFlagSchema = z.enum([
   'shouldSendImage',
   'shouldSendOwnerImage',
   'shouldSendGalleryImages',
+  'hasQuotePhotos',
   'usedAi',
   'priceJustGiven',
   'conversationMode',
@@ -282,6 +283,7 @@ const scenarioResultSchema = z.object({
   turnResults: z.array(z.object({
     user: z.string(),
     reply: z.string(),
+    servedModel: z.string().nullable().optional(),
     leadScore: z.number(),
     shouldAlertOwner: z.boolean(),
     shouldSendImage: z.boolean(),
@@ -307,6 +309,14 @@ export const evalReportSchema = z.object({
   generatedAt: z.string(),
   suite: suiteMetaSchema,
   scenarios: z.array(scenarioResultSchema),
+  /** Live runs: which models produced the scores. Absent on deterministic and older reports. */
+  llm: z.object({
+    reply: z.string(),
+    replyModel: z.string(),
+    analyzer: z.string(),
+    followup: z.string(),
+    failover: z.boolean(),
+  }).optional(),
 });
 
 export type CriterionResult = z.infer<typeof criterionResultSchema>;

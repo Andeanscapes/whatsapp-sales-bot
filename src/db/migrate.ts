@@ -74,6 +74,9 @@ export function migrate(db: Database.Database): void {
   // while after /end, /chat on another lead or /returnbot (bridge_sessions rows are deleted).
   addColumnIfMissing(db, 'conversations', 'last_bridge_chat', 'TEXT');
   addColumnIfMissing(db, 'conversations', 'last_bridge_closed_at', 'TEXT');
+  // When the lead last entered human_pending: the alert safety net checks that the team
+  // was paged after it. handed_off_at is not set by the bot's own handoff.
+  addColumnIfMissing(db, 'conversations', 'human_pending_at', 'TEXT');
   // `opt_out_at` predates schema.sql in some very old DBs; ensure it before the
   // backfill reads it (same ensure-then-backfill pattern as date_status below).
    addColumnIfMissing(db, 'conversations', 'opt_out_at', 'TEXT');
@@ -186,6 +189,65 @@ export function migrate(db: Database.Database): void {
   } catch {
     // column already exists — safe to ignore
   }
+  migrateLlmAttribution(db);
+}
+
+/**
+ * Multi-provider attribution. `ai_usage.model` keeps meaning "requested model id";
+ * every column below is NULL on rows written before this migration, which reports
+ * render as legacy/unknown rather than guessing a provider.
+ */
+function migrateLlmAttribution(db: Database.Database): void {
+  const usageColumns: Array<[string, string]> = [
+    ['provider', 'TEXT'],
+    ['model_alias', 'TEXT'],
+    ['served_model', 'TEXT'],
+    ['turn_id', 'TEXT'],
+    ['experiment_id', 'TEXT'],
+    ['assigned_model', 'TEXT'],
+    ['route_source', 'TEXT'],
+    ['attempt_number', 'INTEGER'],
+    ['attempt_kind', 'TEXT'],
+    ['fallback_reason', 'TEXT'],
+    ['latency_ms', 'INTEGER'],
+    ['http_status', 'INTEGER'],
+    ['reasoning_tokens', 'INTEGER'],
+    ['provider_request_id', 'TEXT'],
+    ['pricing_version', 'TEXT'],
+    ['prompt_fingerprint', 'TEXT'],
+    ['app_version', 'TEXT'],
+  ];
+  for (const [column, definition] of usageColumns) addColumnIfMissing(db, 'ai_usage', column, definition);
+  // The generation a delivered outbound reply came from; NULL for templates, operator
+  // messages, fixed fallbacks and every row written before this column.
+  addColumnIfMissing(db, 'messages', 'llm_usage_id', 'INTEGER');
+  for (const field of ['group_known_at', 'plan_selected_at', 'quoted_at', 'handoff_at', 'booked_at', 'opted_out_at']) {
+    addColumnIfMissing(db, 'llm_experiment_assignments', field, 'TEXT');
+  }
+  // Keep first milestones even when the conversation later resets or switches plans.
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS llm_experiment_milestones
+    AFTER UPDATE OF collected_people, collected_plan, price_given_at, handed_off_at, converted_at, last_opt_out_at ON conversations
+    BEGIN
+      UPDATE llm_experiment_assignments SET
+        group_known_at = COALESCE(group_known_at, CASE WHEN NEW.collected_people IS NOT NULL AND NEW.collected_people IS NOT OLD.collected_people THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END),
+        plan_selected_at = COALESCE(plan_selected_at, CASE WHEN NEW.collected_plan IS NOT NULL AND NEW.collected_plan IS NOT OLD.collected_plan THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END),
+        quoted_at = COALESCE(quoted_at, CASE WHEN NEW.price_given_at IS NOT OLD.price_given_at THEN NEW.price_given_at END),
+        handoff_at = COALESCE(handoff_at, CASE WHEN NEW.handed_off_at IS NOT OLD.handed_off_at THEN NEW.handed_off_at END),
+        booked_at = COALESCE(booked_at, CASE WHEN NEW.converted_at IS NOT OLD.converted_at THEN NEW.converted_at END),
+        opted_out_at = COALESCE(opted_out_at, CASE WHEN NEW.last_opt_out_at IS NOT OLD.last_opt_out_at THEN NEW.last_opt_out_at END)
+      WHERE id = (SELECT id FROM llm_experiment_assignments WHERE customer_phone = NEW.customer_phone ORDER BY id DESC LIMIT 1);
+    END
+  `);
+  addColumnIfMissing(db, 'messages', 'reply_source', 'TEXT');
+  addColumnIfMissing(db, 'messages', 'quoted_plan_id', 'TEXT');
+  addColumnIfMissing(db, 'messages', 'meta_sent_at', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_quote ON messages(created_at) WHERE quoted_plan_id IS NOT NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ai_usage_phone_created ON ai_usage(customer_phone, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ai_usage_provider_created ON ai_usage(provider, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ai_usage_turn ON ai_usage(turn_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_llm_usage ON messages(llm_usage_id) WHERE llm_usage_id IS NOT NULL');
 }
 
 export function createAndMigrate(dbPath: string): Database.Database {

@@ -1,9 +1,10 @@
 import type { Repositories } from '../db/repositories/index.js';
-import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { analyzeLead, type LeadAnalysis } from './lead-analyzer.js';
 import { checkBudget } from './budget-guard.js';
-import { estimateDeepSeekCost } from './deepseek-cost.js';
+import { customerRefFor } from './llm/llm-router.js';
+import { resolveLlmRoute } from './llm/llm-routing.js';
+import { recordLlmAttempt } from './llm/llm-usage.js';
 
 export interface RunLeadAnalysisInput {
   customerPhone: string;
@@ -17,13 +18,15 @@ export interface RunLeadAnalysisInput {
   isPainQuestionReply: boolean;
   lastAssistantQuestion: string | null;
   lang: 'es' | 'en';
+  /** Inbound WhatsApp id of the turn, shared with the reply attempts. */
+  turnId?: string | null;
 }
 
 /**
- * Budget-gated DeepSeek lead analysis call, shared by the reply flow
- * (`response-engine.ts`) and the silent bridge scoring path
- * (`bridge-lead-scoring.ts`). Always records an `ai_usage` row (success or
- * failure) so both call sites stay accountable against the same budget guard.
+ * Budget-gated lead analysis call, shared by the reply flow (`response-engine.ts`)
+ * and the silent bridge scoring path (`bridge-lead-scoring.ts`). Always records an
+ * `ai_usage` row per provider attempt (success or failure) so both call sites stay
+ * accountable against the same budget guard.
  */
 export async function runLeadAnalysis(repos: Repositories, input: RunLeadAnalysisInput): Promise<LeadAnalysis | null> {
   const budget = checkBudget(repos, input.customerPhone);
@@ -44,38 +47,27 @@ export async function runLeadAnalysis(repos: Repositories, input: RunLeadAnalysi
     isPainQuestionReply: input.isPainQuestionReply,
     lastAssistantQuestion: input.lastAssistantQuestion,
     lang: input.lang,
+    route: resolveLlmRoute(repos, { customerPhone: input.customerPhone, purpose: 'lead_analysis' }),
+    canAttempt: () => checkBudget(repos, input.customerPhone).aiAllowed,
+    logContext: { turnId: input.turnId ?? null, customerRef: customerRefFor(input.customerPhone) },
     onAttempt: attempt => {
       usageRecorded = true;
-      const cost = estimateDeepSeekCost(attempt.tokens);
-      repos.aiUsage.recordUsage({
+      recordLlmAttempt(repos, {
         phone: input.customerPhone,
-        model: env.DEEPSEEK_MODEL,
-        promptTokens: attempt.tokens.prompt,
-        completionTokens: attempt.tokens.completion,
-        cachedTokens: 0,
-        estimatedCost: cost,
         purpose: 'lead_analysis',
-        success: attempt.success,
-        errorType: attempt.success ? null : 'analysis_failed',
+        attempt,
+        turnId: input.turnId ?? null,
+        errorType: attempt.llm?.failure ?? 'analysis_failed',
       });
     },
   });
 
-  if (!usageRecorded) {
-    const tokens = analysis
-      ? { prompt: analysis.promptTokens, completion: analysis.completionTokens }
-      : { prompt: 0, completion: 0 };
-    const cost = estimateDeepSeekCost(tokens);
-    repos.aiUsage.recordUsage({
+  if (analysis && !usageRecorded) {
+    recordLlmAttempt(repos, {
       phone: input.customerPhone,
-      model: env.DEEPSEEK_MODEL,
-      promptTokens: tokens.prompt,
-      completionTokens: tokens.completion,
-      cachedTokens: 0,
-      estimatedCost: cost,
       purpose: 'lead_analysis',
-      success: analysis !== null,
-      errorType: analysis ? null : 'analysis_failed',
+      attempt: { tokens: { prompt: analysis.promptTokens, completion: analysis.completionTokens }, success: true },
+      turnId: input.turnId ?? null,
     });
   }
 

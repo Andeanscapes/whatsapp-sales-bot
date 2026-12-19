@@ -6,6 +6,9 @@
   "liveRuns": 2,
   "minLiveScore": 80,
   "criteria": [
+    { "id": "quote-trip-scale", "rule": "reply_must_match", "patterns": ["no (?:es )?(?:un plan )?(?:de una tarde|para todos)|no es para (?:todo el mundo|cualquiera)"], "turn": 2, "weight": 2, "critical": true },
+    { "id": "paired-captions", "rule": "output_flag_equals", "flag": "hasQuotePhotos", "expected": true, "turn": 2, "weight": 3, "critical": true },
+    { "id": "caption-length", "rule": "reply_length_at_most", "expected": 300, "turn": 2, "weight": 2, "critical": true },
     { "id": "gallery-on-plan-choice", "rule": "output_flag_equals", "flag": "shouldSendGalleryImages", "expected": true, "turn": 2, "weight": 2, "critical": true },
     { "id": "marker-hidden", "rule": "reply_must_not_match", "patterns": ["\\[\\[\\s*FOTOS|FOTOS\\s*:|marcador"], "turn": 2, "weight": 2, "critical": true },
     { "id": "one-question", "rule": "max_question_marks", "max": 1, "turn": 2, "weight": 1, "critical": true },
@@ -13,6 +16,6 @@
   ],
   "turns": [
     { "user": "Somos una pareja y nos interesa Chivor", "mockReply": "¡Buenísimo! ¿Buscan una aventura intensa o algo más tranquilo y rural?", "replay": true, "expect": { "shouldSendReply": true, "shouldSendGalleryImages": false }, "seedQualification": { "people": 2 } },
-    { "user": "El plan CORE", "mockReply": "Es una experiencia minera real y auténtica. Para 2 personas queda en $950.000 COP. ¿En qué mes les gustaría viajar?\n[[FOTOS:mine]]", "expect": { "shouldSendReply": true, "shouldSendGalleryImages": true, "priceJustGiven": true } }
+    { "user": "El plan CORE", "mockReply": "No es un plan de una tarde: son dos días de aventura minera. Para 2 personas queda en $950.000 COP.\n\nLa noche en la hacienda y los traslados locales están incluidos. ¿Les reviso cupo?\n[[FOTOS:hotel]]", "expect": { "shouldSendReply": true, "shouldSendGalleryImages": true, "priceJustGiven": true } }
   ]
 }

@@ -1,14 +1,15 @@
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { isDynamicDataFresh } from './skill-loader.js';
+import { getLlmModelSpec, isLlmModelConfigured, llmAliasesInUse, llmCredential, type LlmModelSpec } from './llm/llm-models.js';
 
 const DIAG_TIMEOUT_MS = 10_000;
 const OPS_MONITOR_MS = 15 * 60 * 1000;
 const ONCE_COOLDOWN_MS = 60 * 60 * 1000;
 const PLACEHOLDER_PUBLIC_BASE_URL = 'https://bot.yourdomain.com';
 
-type OpsKind = 'whatsapp' | 'deepseek' | 'dynamic' | 'webhook' | 'system';
-type ServiceStatus = 'OK' | 'ERROR' | 'deshabilitado' | 'no configurado';
+type OpsKind = 'whatsapp' | 'deepseek' | 'openai' | 'dynamic' | 'webhook' | 'system' | `llm:${string}`;
+type ServiceStatus = 'OK' | 'ERROR' | 'deshabilitado' | 'no configurado' | 'sin chequeo';
 
 interface WhatsAppApiHealth {
   phoneLookupOk: boolean;
@@ -150,6 +151,53 @@ export async function reportDeepSeekSuccess(): Promise<void> {
     [
       '✅ DeepSeek LLM RECUPERADO',
       'La API de DeepSeek acepto una nueva solicitud.',
+    ].join('\n'),
+  );
+}
+
+export async function reportOpenAiFailure(detail: string): Promise<void> {
+  if (!env.AI_ENABLED) return;
+  await openIncident(
+    'openai',
+    [
+      '❌ OpenAI LLM ERROR',
+      `Detalle: ${detail}`,
+      env.LLM_AUTO_FAILOVER_ENABLED && env.LLM_FALLBACK_MODEL !== 'none'
+        ? `El bot respondera con el modelo de respaldo (${env.LLM_FALLBACK_MODEL}) mientras OpenAI falle.`
+        : 'Sin modelo de respaldo: el bot usara respuestas fijas hasta que la API responda.',
+    ].join('\n'),
+    detail,
+  );
+}
+
+export async function reportOpenAiSuccess(): Promise<void> {
+  await closeIncident(
+    'openai',
+    [
+      '✅ OpenAI LLM RECUPERADO',
+      'La API de OpenAI acepto una nueva solicitud.',
+    ].join('\n'),
+  );
+}
+
+/** One owner notice per model and state change, at most hourly. */
+export async function reportLlmCircuitChange(alias: string, open: boolean, detail: string): Promise<void> {
+  if (!env.AI_ENABLED) return;
+  await reportOnce(
+    `llm_circuit:${alias}:${open ? 'open' : 'closed'}`,
+    open
+      ? [`⚠️ Modelo ${alias} pausado`, `Motivo: ${detail}`, 'Las respuestas usan el modelo de respaldo hasta la prueba de recuperacion.'].join('\n')
+      : [`✅ Modelo ${alias} disponible de nuevo`, detail].join('\n'),
+  );
+}
+
+export async function reportLlmBudgetThreshold(provider: string, spentUsd: number, limitUsd: number, period: string): Promise<void> {
+  await reportOnce(
+    `llm_budget:${provider}:${period}:${new Date().toISOString().slice(0, period === 'mes' ? 7 : 10)}`,
+    [
+      `💸 Presupuesto IA ${provider} (${period})`,
+      `Gastado: $${spentUsd.toFixed(4)} de $${limitUsd.toFixed(2)}`,
+      spentUsd >= limitUsd ? 'Limite alcanzado: el trafico pasa al modelo de respaldo.' : 'Cerca del limite.',
     ].join('\n'),
   );
 }
@@ -323,8 +371,10 @@ export async function checkWhatsAppApiHealth(): Promise<WhatsAppApiHealth> {
 
 export async function checkDeepSeekHealth(): Promise<ServiceStatus> {
   if (!env.AI_ENABLED) return 'deshabilitado';
+  if (env.DEEPSEEK_API_KEY.trim() === '') return 'no configurado';
   try {
     const response = await fetch(`${env.DEEPSEEK_BASE_URL}/models`, {
+      redirect: 'error',
       signal: AbortSignal.timeout(DIAG_TIMEOUT_MS),
       headers: { Authorization: `Bearer ${env.DEEPSEEK_API_KEY}` },
     });
@@ -335,6 +385,67 @@ export async function checkDeepSeekHealth(): Promise<ServiceStatus> {
     return response.ok ? 'OK' : 'ERROR';
   } catch (err) {
     logger.error({ err }, '[DIAG] DeepSeek API unreachable');
+    return 'ERROR';
+  }
+}
+
+/** OpenAI model ids some route can reach (primary, fallback, analyzer, follow-up, experiment arm). */
+export function openAiModelsInUse(): string[] {
+  if (env.OPENAI_API_KEY.trim() === '') return [];
+  const models = llmAliasesInUse().map(alias => getLlmModelSpec(alias)).filter(spec => spec.provider === 'openai').map(spec => spec.model);
+  return [...new Set(models)];
+}
+
+/** Chat Completions models in use other than DeepSeek (registry, custom, local). */
+export function compatibleModelsInUse(): LlmModelSpec[] {
+  const specs = llmAliasesInUse().map(alias => getLlmModelSpec(alias))
+    .filter(spec => spec.protocol === 'chat_completions' && spec.provider !== 'deepseek');
+  return [...new Map(specs.map(spec => [spec.provider, spec])).values()];
+}
+
+/**
+ * `GET {baseUrl}/models`: checks reachability and the key without spending tokens.
+ * A server with no model list is left to the passive circuit breaker (`sin chequeo`).
+ */
+export async function checkCompatibleModelHealth(spec: LlmModelSpec): Promise<ServiceStatus> {
+  if (!env.AI_ENABLED) return 'deshabilitado';
+  if (!isLlmModelConfigured(spec.alias)) return 'no configurado';
+  try {
+    const apiKey = llmCredential(spec.provider);
+    const response = await fetch(`${spec.baseUrl}/models`, {
+      signal: AbortSignal.timeout(DIAG_TIMEOUT_MS),
+      redirect: 'error',
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    });
+    if (response.status === 404 || response.status === 405) return 'sin chequeo';
+    logger[response.ok ? 'info' : 'error'](
+      { status: response.status, provider: spec.provider, model: spec.model },
+      response.ok ? '[DIAG] LLM endpoint reachable' : '[DIAG] LLM endpoint check FAILED',
+    );
+    return response.ok ? 'OK' : 'ERROR';
+  } catch {
+    logger.error({ provider: spec.provider, model: spec.model }, '[DIAG] LLM endpoint unreachable');
+    return 'ERROR';
+  }
+}
+
+/** Checks the key and that the project can see the configured model. No tokens are spent. */
+export async function checkOpenAiModelHealth(model: string): Promise<ServiceStatus> {
+  if (!env.AI_ENABLED) return 'deshabilitado';
+  if (env.OPENAI_API_KEY.trim() === '') return 'no configurado';
+  try {
+    const response = await fetch(`${env.OPENAI_BASE_URL}/models/${encodeURIComponent(model)}`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(DIAG_TIMEOUT_MS),
+      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` },
+    });
+    logger[response.ok ? 'info' : 'error'](
+      { status: response.status, model },
+      response.ok ? '[DIAG] OpenAI model reachable' : '[DIAG] OpenAI model check FAILED',
+    );
+    return response.ok ? 'OK' : 'ERROR';
+  } catch (err) {
+    logger.error({ err, model }, '[DIAG] OpenAI API unreachable');
     return 'ERROR';
   }
 }
@@ -412,15 +523,23 @@ export async function sendStartupStatus(params: {
     && params.whatsapp.configuredPhoneFound;
   const whatsappStatus: ServiceStatus = whatsappOk ? 'OK' : 'ERROR';
 
-  const [deepseek, telegram, webhook] = await Promise.all([
+  const openAiModels = openAiModelsInUse();
+  const compatibleModels = compatibleModelsInUse();
+  const [deepseek, telegram, webhook, openAi, compatible] = await Promise.all([
     checkDeepSeekHealth(),
     checkTelegramApiHealth(),
     checkPublicWebhookHealth(),
+    Promise.all(openAiModels.map(model => checkOpenAiModelHealth(model))),
+    Promise.all(compatibleModels.map(spec => checkCompatibleModelHealth(spec))),
   ]);
+  const openAiLines = openAiModels.map((model, index) => formatStatusLine(`OpenAI ${model}`, openAi[index] ?? 'ERROR'));
+  const compatibleLines = compatibleModels.map((spec, index) => formatStatusLine(spec.provider, compatible[index] ?? 'ERROR'));
   const dynamic = dynamicDataStatus(params.dynamicDataAvailable);
 
   const healthy = whatsappOk
     && isCriticalOk(deepseek)
+    && !openAi.includes('ERROR')
+    && !compatible.includes('ERROR')
     && isCriticalOk(telegram)
     && isCriticalOk(dynamic)
     && isCriticalOk(webhook);
@@ -433,6 +552,12 @@ export async function sendStartupStatus(params: {
     '',
     formatStatusLine('WhatsApp API', whatsappStatus, whatsappDetail),
     formatStatusLine('DeepSeek LLM', deepseek),
+    ...openAiLines,
+    ...compatibleLines,
+    `🧠 Modelos: respuesta=${env.LLM_PRIMARY_MODEL} respaldo=${env.LLM_AUTO_FAILOVER_ENABLED ? env.LLM_FALLBACK_MODEL : 'none'} analisis=${env.LLM_ANALYZER_MODEL} seguimiento=${env.LLM_FOLLOWUP_MODEL}`
+      + (env.LLM_EXPERIMENT_ENABLED
+        ? ` experimento=${env.LLM_EXPERIMENT_ID} (${env.LLM_EXPERIMENT_WEIGHTS.trim() || `${env.LLM_EXPERIMENT_DEEPSEEK_PERCENT}/${env.LLM_EXPERIMENT_LUNA_PERCENT}/${env.LLM_EXPERIMENT_TERRA_PERCENT}`})`
+        : ''),
     formatStatusLine('Datos dinamicos', dynamic),
     formatStatusLine('Telegram API', telegram),
     formatStatusLine('Webhook publico (tunnel)', webhook),
@@ -444,6 +569,8 @@ export async function sendStartupStatus(params: {
     const degraded: Array<[OpsKind, boolean]> = [
       ['whatsapp', !whatsappOk],
       ['deepseek', deepseek === 'ERROR'],
+      ['openai', openAi.some(status => status === 'ERROR')],
+      ...compatibleModels.map((spec, index): [OpsKind, boolean] => [`llm:${spec.provider}`, compatible[index] === 'ERROR']),
       ['dynamic', dynamic === 'ERROR'],
       ['webhook', webhook === 'ERROR'],
     ];
@@ -461,9 +588,17 @@ export async function runPeriodicOperationalChecks(): Promise<void> {
     const deepseek = await checkDeepSeekHealth();
     if (deepseek === 'ERROR') {
       await reportDeepSeekFailure('chequeo periodico /models');
-    } else if (deepseek === 'OK') {
-      await reportDeepSeekSuccess();
     }
+    for (const model of openAiModelsInUse()) {
+      const status = await checkOpenAiModelHealth(model);
+      if (status === 'ERROR') await reportOpenAiFailure(`chequeo periodico /models/${model}`);
+    }
+    await Promise.all(compatibleModelsInUse().map(async spec => {
+      const status = await checkCompatibleModelHealth(spec);
+      const key: OpsKind = `llm:${spec.provider}`;
+      if (status === 'ERROR') await openIncident(key, `Proveedor IA ${spec.provider}: ERROR`, 'chequeo periodico /models');
+      if (status === 'OK') await closeIncident(key, `Proveedor IA ${spec.provider}: RECUPERADO`);
+    }));
   }
 
   if (env.DYNAMIC_SKILL_URL) {

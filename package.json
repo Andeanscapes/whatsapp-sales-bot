@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/",
     "test": "npm run native:ensure && vitest run",
-    "test:ci": "npm run native:ensure && ENV_FILE=/dev/null NODE_ENV=test OWNER_NAME=TestOwner PARTNER_NAME=TestPartner WHATSAPP_VERIFY_TOKEN=test WHATSAPP_ACCESS_TOKEN=test WHATSAPP_APP_SECRET=test WHATSAPP_PHONE_NUMBER_ID=test WHATSAPP_BUSINESS_ACCOUNT_ID=test DEEPSEEK_API_KEY=test OWNER_PERSONAL_WHATSAPP_NUMBER=573001112233 AI_ENABLED=false vitest run",
+    "test:ci": "npm run native:ensure && ENV_FILE=/dev/null NODE_ENV=test OWNER_NAME=TestOwner PARTNER_NAME=TestPartner WHATSAPP_VERIFY_TOKEN=test WHATSAPP_ACCESS_TOKEN=test WHATSAPP_APP_SECRET=test WHATSAPP_PHONE_NUMBER_ID=test WHATSAPP_BUSINESS_ACCOUNT_ID=test DEEPSEEK_API_KEY=test OPENAI_API_KEY= LLM_PRIMARY_MODEL=deepseek LLM_ANALYZER_MODEL=deepseek LLM_FOLLOWUP_MODEL=deepseek LLM_FALLBACK_MODEL=deepseek OWNER_PERSONAL_WHATSAPP_NUMBER=573001112233 AI_ENABLED=false vitest run",
     "eval:conversations": "npm run native:ensure && vitest run --config vitest.conversation.config.ts",
     "eval:conversations:llm-bot": "npm run native:ensure && AI_ENABLED=true tsx src/scripts/eval-conversations-llm-bot.ts",
     "eval:conversations:compare": "tsx src/scripts/compare-conversation-eval.ts",

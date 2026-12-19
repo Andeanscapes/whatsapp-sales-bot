@@ -59,6 +59,12 @@ export function scopeSkillsToExperience(skills: Skills, selectedId?: string | nu
   };
 }
 
+export const DAY_PLAN_DURATION = /\/\s*0\s*n\b/i;
+
+export function quotePhotoTheme(plan: ActiveExperience['plans'][number]): string | undefined {
+  return DAY_PLAN_DURATION.test(plan.duration ?? '') ? plan.galleryTheme : 'hotel';
+}
+
 export function getPlans(exp: ActiveExperience): ActiveExperience['plans'] {
   return exp.plans;
 }

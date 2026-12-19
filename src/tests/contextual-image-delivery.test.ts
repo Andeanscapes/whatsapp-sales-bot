@@ -12,8 +12,11 @@ import * as budgetGuard from '../services/budget-guard.js';
 import * as leadAnalyzer from '../services/lead-analyzer.js';
 import * as completion from '../services/llm/deepseek-completion.js';
 import * as skillLoader from '../services/skill-loader.js';
+import * as whatsappHealth from '../services/whatsapp-operational-health.js';
 import { getActiveExperience, getDynamicPlanImages, getOwnerImage } from '../services/product-registry.js';
 import { calculatePriceQuote, formatCop } from '../services/pricing-calculator.js';
+import { splitQuoteCaptions } from '../services/reply-guard.js';
+import { assembleReplyPrompt } from '../services/skills-prompt-assembly.js';
 import { useAllSitesActive } from './helpers/all-sites-catalog.js';
 
 // The multi-site regression net runs with every destination active, as the CI
@@ -92,6 +95,59 @@ function inboundPayload(phone: string, text: string, id: string): string {
     }],
   });
 }
+
+describe('quote photo eligibility', () => {
+  it.each(['Traslados internos: unas dos horas en total', 'Traslados internos incluidos'])(
+    'keeps transport facts in the catalog without assuming a duration format: %s', transfer => {
+      const skills = useAllSitesActive();
+      const plan = getActiveExperience(skills).plans.find(item => item.id === 'core_2d1n_chivor')!;
+      plan.included = [transfer, 'Caminata guiada (~3h)'];
+      const { systemPrompt, quotePhoto } = assembleReplyPrompt({
+        skills, lang: 'es', collectedFields: { site: 'chivor', plan: plan.id, personas: 2 },
+        planSelectedThisTurn: true, quotePhotosAvailable: true, galleryImagesRemaining: 1,
+      });
+      expect(quotePhoto?.theme).toBe('hotel');
+      expect(systemPrompt).toContain(transfer);
+      const runtime = systemPrompt.split('\nRUNTIME:').at(-1)!;
+      expect(runtime).toContain('Contraste obligatorio con una tarde');
+      expect(runtime).not.toContain('~3h');
+      expect(runtime.match(/\[\[FOTOS:hotel\]\]/g)).toHaveLength(1);
+    },
+  );
+
+  it.each(['¿Les reviso cupo para el 9 de enero?', 'Shall I check availability?', '¿Hay cupo? ¿Qué fecha?'])(
+    'keeps a question-only caption on the card: %s', question => {
+      expect(splitQuoteCaptions(`CORE $950.000 COP.\n\n${question}`)).toBeNull();
+    },
+  );
+
+  it('keeps the total and per-person equivalent together', () => {
+    const first = 'CORE: $950,000 COP.\nThat is $475,000 each.';
+    const second = 'Your room is included. Shall I check availability?';
+    expect(splitQuoteCaptions(`${first}\n\n${second}`)).toEqual({ first, second });
+  });
+
+  it('omits the pair cue when only another site has lodging photos or the budget is empty', () => {
+    const skills = useAllSitesActive();
+    const input = {
+      skills, lang: 'es' as const, collectedFields: { site: 'chivor', plan: 'core_2d1n_chivor', personas: 2 },
+      planSelectedThisTurn: true, quotePhotosAvailable: true, galleryImagesRemaining: 1,
+    };
+    const pair = assembleReplyPrompt(input);
+    expect(pair.quotePhoto?.theme).toBe('hotel');
+    expect(pair.systemPrompt).toContain('Máximo 300 caracteres por párrafo');
+    expect(pair.systemPrompt).not.toContain('Máximo 340 caracteres.');
+    const single = assembleReplyPrompt({ ...input, galleryImagesRemaining: 0 });
+    expect(single.quotePhoto).toBeUndefined();
+    expect(single.systemPrompt).toContain('Máximo 340 caracteres.');
+    expect(single.systemPrompt).not.toContain('Máximo 300 caracteres por párrafo');
+    const media = skills.dynamicMedia!;
+    const galleryImages = media.galleryImages.filter(image => image.siteId !== 'chivor' || image.type !== 'hotel');
+    expect(assembleReplyPrompt({
+      ...input, skills: { ...skills, dynamicMedia: { ...media, galleryImages } },
+    }).quotePhoto).toBeUndefined();
+  });
+});
 
 describe('contextual image delivery', () => {
   let db: Database.Database;
@@ -219,6 +275,88 @@ describe('contextual image delivery', () => {
     expect(url).toMatch(/^https:\/\//);
     // One image and no separate text: the old flow sent text + captioned card.
     expect(sendImageUrlMock).toHaveBeenCalledTimes(1);
+    expect(sendTextMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['first', 'second', 'uncertain', 'claimed', 'bridge'] as const)('protects both quote paragraphs on %s photo failure', async failure => {
+    const phone = '573001110082';
+    const first = 'For two, the guided adventure costs $950,000.';
+    const second = 'Your room and local transfers are covered. Shall I check availability?';
+    const reply = `${first}\n\n${second}`;
+    repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
+    processMessageMock.mockResolvedValue(baseResult({
+      reply, priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'], quotedPlanIdForFollowup: 'core_2d1n_chivor',
+      requestedGalleryImages: [IMAGE_URL], quotePhotos: { first, second, url: IMAGE_URL },
+    }));
+    if (failure === 'claimed') {
+      repos.mediaSend.recordSend(phone, galleryMediaId({ url: IMAGE_URL }));
+    } else if (failure === 'bridge') {
+      sendImageUrlMock.mockImplementationOnce(async () => {
+        repos.bridgeSession.open('agent-19', phone);
+        repos.conversation.setMode(phone, 'bridge_active');
+        return { whatsappMessageId: 'card' };
+      });
+    } else {
+      if (failure !== 'first') sendImageUrlMock.mockResolvedValueOnce({ whatsappMessageId: 'card' });
+      sendImageUrlMock.mockRejectedValueOnce(new WhatsAppSendError('failed', failure === 'uncertain'));
+    }
+    await inbound(phone, `wamid-quote-${failure}`);
+    await vi.waitFor(() => expect(repos.message.getRecentMessages(phone, 5).at(-1)?.content)
+      .toBe(failure === 'first' || failure === 'claimed' ? reply : second));
+    if (failure === 'bridge') expect(sendImageUrlMock).toHaveBeenCalledTimes(1);
+    if (failure === 'claimed' || failure === 'uncertain') {
+      const quotes = db.prepare('SELECT quoted_plan_id FROM messages WHERE quoted_plan_id IS NOT NULL').all();
+      expect(quotes).toHaveLength(failure === 'claimed' ? 1 : 0);
+    }
+    if (failure === 'first' || failure === 'second' || failure === 'bridge') {
+      expect(sendTextMock).toHaveBeenCalledExactlyOnceWith(phone, failure === 'first' ? reply : second);
+    } else {
+      expect(sendTextMock).not.toHaveBeenCalled();
+    }
+    if (failure === 'claimed') expect(sendImageUrlMock.mock.calls[0]?.[2]).toBe(reply);
+    expect(repos.outboundMedia.listByPhone(phone)).toHaveLength(
+      failure === 'first' ? 0 : failure === 'uncertain' ? 2 : 1,
+    );
+  });
+
+  it.each([1, 2])('never replays the caption after native fetch timeout on photo %i', async index => {
+    const client = await vi.importActual<typeof import('../services/whatsapp-client.js')>('../services/whatsapp-client.js');
+    const health = vi.spyOn(whatsappHealth, 'reportWhatsAppApiFailure').mockResolvedValue();
+    const transport = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('Timed out', 'TimeoutError'));
+    try {
+      const phone = '573001110085';
+      const first = 'The adventure costs $950,000.';
+      const second = 'Your room is included. Shall I check availability?';
+      repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
+      processMessageMock.mockResolvedValue(baseResult({
+        reply: `${first}\n\n${second}`, priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'],
+        requestedGalleryImages: [IMAGE_URL], quotePhotos: { first, second, url: IMAGE_URL },
+      }));
+      if (index === 2) sendImageUrlMock.mockResolvedValueOnce({ whatsappMessageId: 'card' });
+      sendImageUrlMock.mockImplementationOnce(client.sendImageUrl);
+      await inbound(phone, `wamid-timeout-${index}`);
+      await vi.waitFor(() => expect(repos.message.getRecentMessages(phone, 2).map(row => row.content)).toEqual([first, second]));
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(sendImageUrlMock).toHaveBeenCalledTimes(2);
+      expect(sendTextMock).not.toHaveBeenCalled();
+      expect(repos.outboundMedia.listByPhone(phone)).toHaveLength(2);
+    } finally {
+      transport.mockRestore();
+      health.mockRestore();
+    }
+  });
+
+  it('applies the caption limit to each photo, not their combined length', async () => {
+    const phone = '573001110084';
+    const first = 'a'.repeat(MAX_IMAGE_CAPTION_CHARS);
+    const second = 'Your room is included. Shall I check availability?';
+    repos.conversation.upsert(phone, { collected_plan: 'core_2d1n_chivor' });
+    processMessageMock.mockResolvedValue(baseResult({
+      reply: `${first}\n\n${second}`, priceJustGiven: true, cardPlanIds: ['core_2d1n_chivor'],
+      requestedGalleryImages: [IMAGE_URL], quotePhotos: { first, second, url: IMAGE_URL },
+    }));
+    await inbound(phone, 'wamid-quote-length');
+    await vi.waitFor(() => expect(sendImageUrlMock.mock.calls.map(call => call[2])).toEqual([first, second]));
     expect(sendTextMock).not.toHaveBeenCalled();
   });
 
@@ -581,6 +719,44 @@ describe('contextual image delivery', () => {
 
     afterEach(() => {
       vi.restoreAllMocks();
+    });
+
+    it.each([
+      ['chivor', 'core_2d1n', 'hotel', 'es'],
+      ['coscuez', 'core_2d1n', 'hotel', 'es'],
+      ['chivor', 'prime_2d1n', 'hotel', 'es'],
+      ['coscuez', 'prime_2d1n', 'hotel', 'es'],
+      ['chivor', 'basic_1d', 'mine', 'en'],
+    ] as const)('pairs the first %s %s quote with its own %s photo', async (site, tier, theme, lang) => {
+      const phone = '573001110083';
+      const planId = `${tier}_${site}`;
+      const name = tier.split('_')[0]!.toUpperCase();
+      const skills = skillLoader.getSkills();
+      const total = calculatePriceQuote(getActiveExperience(skills), { planId, people: 2 })!.planTotal;
+      const card = getDynamicPlanImages(skills).find(image => image.planId === planId)!;
+      const first = lang === 'en' ? `One day at the mine. BASIC for two costs $${formatCop(total)}.`
+        : `Dos días de aventura en la mina.\n\n${name} para dos queda en ${formatCop(total)}.`;
+      const second = lang === 'en' ? 'Local transfers are covered. Shall I check availability?'
+        : 'Ya tienen habitación y traslados locales.\n\n¿Les reviso cupo?';
+      const provider = vi.spyOn(completion, 'requestDeepSeekCompletion').mockResolvedValue({
+        content: `${first}${lang === 'en' ? '\n\n' : ' '}${second}\n[[FOTOS:${theme}]]`, finishReason: 'stop', promptTokens: 10, completionTokens: 10,
+      });
+      repos.conversation.upsert(phone, { language: lang, collected_people: 2 });
+      repos.message.addMessage({
+        customer_phone: phone, direction: 'inbound', message_type: 'text',
+        body: lang === 'en' ? 'There are two of us' : 'Somos dos', created_at: new Date(Date.now() - 60_000).toISOString(),
+      });
+      await inbound(phone, 'wamid-pair', lang === 'en' ? 'I want BASIC in Chivor, how much is it?' : `Quiero el ${name} de ${site}, ¿cuánto vale?`);
+      await vi.waitFor(() => expect(sendImageUrlMock).toHaveBeenCalledTimes(2));
+      expect(JSON.stringify(provider.mock.calls[0])).toContain('COTIZACION EN DOS FOTOS: aplica');
+      expect(sendImageUrlMock.mock.calls[0]).toEqual([phone, card.url, first]);
+      expect(sendImageUrlMock.mock.calls[1]).toEqual([phone, expect.stringContaining(`/${site}/gallery/${theme}/`), second]);
+      expect(sendTextMock).not.toHaveBeenCalled();
+      expect(repos.outboundMedia.listByPhone(phone).map(row => row.caption)).toEqual([second, first]);
+      expect(repos.message.getRecentMessages(phone, 2).map(row => row.content)).toEqual([first, second]);
+      expect(repos.llm.getCustomerModelUsage(phone).find(row => row.purpose === 'reply')?.deliveredReplies).toBe(1);
+      const day = repos.transcripts.getDayActivity('2000-01-01T00:00:00.000Z', null);
+      expect(day.totals.llmUsageByModel?.find(row => row.purpose === 'reply')?.deliveredReplies).toBe(1);
     });
 
     it('delivers the selected CORE card on the first quote and does not resend on date deferral', async () => {

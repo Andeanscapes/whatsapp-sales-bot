@@ -4,6 +4,7 @@ import { formatLeadCard, formatLeadHistory } from './lead-format.js';
 import { emitTranscript, formatTranscriptFooter, parseTurnLimit } from './transcript-blocks.js';
 import { normalizeCommandPhone } from './phone.js';
 import type { CommandContext } from './index.js';
+import { customerLlmSection } from './llm.command.js';
 
 const DEFAULT_TURNS = 12;
 const MAX_TURNS = 40;
@@ -22,10 +23,10 @@ export async function leadHandler(ctx: CommandContext): Promise<string> {
   // Without an emitter (offline callers, tests) fall back to the text-only
   // transcript so the command never silently returns just a card.
   if (!ctx.emit) {
-    return formatLeadHistory(conv, ctx.repos.message.getRecentMessages(phone, limit));
+    return formatLeadHistory(conv, ctx.repos.message.getRecentMessages(phone, limit)) + customerLlmSection(ctx.repos, phone);
   }
 
-  ctx.emit({ kind: 'text', text: formatLeadCard(conv), parseMode: 'Markdown' });
+  ctx.emit({ kind: 'text', text: formatLeadCard(conv) + customerLlmSection(ctx.repos, phone), parseMode: 'Markdown' });
   const stats = await emitTranscript(ctx, phone, limit);
   return formatTranscriptFooter(stats, limit);
 }
