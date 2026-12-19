@@ -115,6 +115,18 @@ describe('quote photo eligibility', () => {
     },
   );
 
+  it('makes a day plan say its long same-day return inside the two-photo structure', () => {
+    const skills = useAllSitesActive();
+    const { systemPrompt, quotePhoto } = assembleReplyPrompt({
+      skills, lang: 'en', collectedFields: { site: 'chivor', plan: 'basic_1d_chivor', personas: 2 },
+      planSelectedThisTurn: true, quotePhotosAvailable: true, galleryImagesRemaining: 1,
+    });
+    const runtime = systemPrompt.split('\nRUNTIME:').at(-1)!;
+    expect(quotePhoto).toBeDefined();
+    expect(runtime).toContain('1) Obligatorio: día largo, con ida y regreso el mismo día');
+    expect(runtime).not.toContain('Contraste obligatorio con una tarde');
+  });
+
   it.each(['¿Les reviso cupo para el 9 de enero?', 'Shall I check availability?', '¿Hay cupo? ¿Qué fecha?'])(
     'keeps a question-only caption on the card: %s', question => {
       expect(splitQuoteCaptions(`CORE $950.000 COP.\n\n${question}`)).toBeNull();

@@ -1578,7 +1578,9 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
           quotePhoto = { planId: lockedPlan.id, siteId: lockedPlan.siteId, theme };
           quotePhotoCue = `COTIZACION EN DOS FOTOS: aplica §GALERIA en vez de FASE 3. Sin acuse ni título. `
             + `Dos párrafos de unas 220 letras cada uno. Máximo ${REPLY_CHAR_LIMIT.quoteCaption} caracteres por párrafo.\n`
-            + `1) ${overnight ? 'Contraste obligatorio con una tarde + ' : ''}duración en palabras (${lockedPlan.duration}, horas de short) y actividades en UNA frase breve. Total y equivalente de QUOTE LOCK. Salto doble justo después del precio.\n`
+            // The day-plan fact rides in this last-read structure too: in the QUOTE LOCK line
+            // alone, the paragraph plan displaced it (live basic-chosen-long-day-deposit, 2.9.0).
+            + `1) ${overnight ? 'Contraste obligatorio con una tarde + ' : 'Obligatorio: día largo, con ida y regreso el mismo día + '}duración en palabras (${lockedPlan.duration}, horas de short) y actividades en UNA frase breve. Total y equivalente de QUOTE LOCK. Salto doble justo después del precio.\n`
             + `2) SOLO AQUÍ: tipo y horas acumuladas del transporte local si constan en includes, número de comidas, almuerzo y una comodidad explícita si hay noche. ${arrivalFact}. LLEGADA en una cláusula breve, sin repetir el punto de encuentro. Pregunta final.\n`
             + `Última línea: [[FOTOS:${theme}]].`;
         } else {
