@@ -124,6 +124,7 @@ describe('quote photo eligibility', () => {
     const runtime = systemPrompt.split('\nRUNTIME:').at(-1)!;
     expect(quotePhoto).toBeDefined();
     expect(runtime).toContain('1) Obligatorio: día largo, con ida y regreso el mismo día');
+    expect(runtime).toContain('Nada antes del párrafo 1');
     expect(runtime).not.toContain('Contraste obligatorio con una tarde');
   });
 
