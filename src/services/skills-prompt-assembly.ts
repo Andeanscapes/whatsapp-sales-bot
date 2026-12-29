@@ -883,6 +883,7 @@ function quotablePlans<T extends { duration?: string }>(plans: T[]): T[] {
  * a reply 37% of the time vs 47-52% under 350; plan menus dropped from 66% (200-249) to
  * 56% at 250+. Guidance only: no guard trims the model's text (invariant 8).
  */
+// Do not lower priceNoPlan for ES: at 330 the reply dropped the totals (live 2026-12-29).
 // quoteCaption 300 -> 285: the cap is 300 and live ES 2026-12-29 wrote 304.
 // priceNoPlan 420 -> 380 (live EN 2026-11-18: 404-char solo quote repeated the inclusions per plan; scenario caps are 390).
 // priceNoPlan 380 -> 350 for ES only, the slack EN already had (live ES 2026-11-29: couple quote ran
@@ -1117,14 +1118,15 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
     runtime.push(
       'APERTURA DE ANUNCIO: primer mensaje de un lead de anuncio y aún no conoces el grupo. El anuncio prometió que quien fundó Andean Scapes le cuenta en persona. '
       // 340 characters: live EN 2026-11-18 openers ran 365-401 against the 400 scenario cap.
-      + 'En 2 o 3 líneas, máximo 60 palabras y 340 caracteres, sin viñetas: (1) preséntate en primera persona con tu identidad de PERSONA; '
+      // English overshoots by up to 100 (live EN 2026-12-29: 406 and 439), so it gets 300.
+      + `En 2 o 3 líneas, máximo ${lang === 'en' ? '50 palabras y 300' : '60 palabras y 340'} caracteres, sin viñetas: (1) preséntate en primera persona con tu identidad de PERSONA; `
       + '(2) una frase de valor: parafrasea el valueHook del ENTRY_SEGMENT conservando el detalle concreto que lo distingue (cómo llega o con quién viaja); si el segmento no trae valueHook, toma ese ángulo de su diagnosisQuestion o planMatch (ruta 4x4, moto, niños); sin segmento, una imagen concreta de la mina con los guías de la región; no hace falta que sepa de esmeraldas; '
       // Facts come from catalog `sharedFacts` (SHARED_FACTS_FALLBACK until the feed sets them).
       // Clarity before price (2.5.1): the first message says what the experience is (a weekend,
       // with a night there) so the lead does not read it as a day trip or a pickup from Bogotá.
       // It never promises the price: the price comes once the lead answers the group question.
-      + `(3) obligatoria, una frase de claridad del plan: es un ${facts.tripLength}; solo si no preguntó por transporte, ${facts.arrival}; `
-      + '(4) una única pregunta: si viajaría por su cuenta, en pareja o en grupo (forma neutra: nunca "solo" ni "sola", no sabes su género), con el motivo "para recomendarte el plan" '
+      + `(3) obligatoria, una frase de claridad del plan: es un ${facts.tripLength}; solo si no preguntó por transporte, ${facts.arrival}; no escribas esa condición; `
+      + '(4) una única pregunta: si viajaría por su cuenta, en pareja o en grupo (forma neutra: nunca "solo" ni "sola", no sabes su género), con el motivo "para recomendarte el plan" dentro de la pregunta: nada después del "?" '
       + '(si el cliente o el ENTRY_SEGMENT hablan de niños: cuántos van y qué edades tienen los niños). '
       + 'Aunque diga que ya consultó antes, sin historial no preguntes qué lo frenó: eso va en el turno siguiente. '
       + 'Sin precios, sin $, sin "desde", sin "valor exacto", sin "te cuento el precio", sin menú de planes (no enumeres los planes ni sus nombres) y sin fechas, aunque el cliente los pida. '
