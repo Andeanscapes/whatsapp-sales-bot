@@ -255,9 +255,16 @@ describe('skills-prompt-assembly', () => {
     expect(noDay).toContain('No listes varias fechas');
     expect(noDay).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(noDay).toContain('Para 2 personas');
-    const december = lockLine({ personas: 2, plan: 'prime_2d1n_chivor', fecha: 'diciembre' });
-    const offered = /recomienda solo esta fecha publicada \(([^)]+)\)/.exec(december)?.[1] ?? '';
-    expect(offered).toMatch(/^\d{1,2} de diciembre$/);
+    // The fixture's December dates pass: pin the clock, or this fails from 2026-12-20 on.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-29T15:00:00Z'));
+    try {
+      const december = lockLine({ personas: 2, plan: 'prime_2d1n_chivor', fecha: 'diciembre' });
+      const offered = /recomienda solo esta fecha publicada \(([^)]+)\)/.exec(december)?.[1] ?? '';
+      expect(offered).toMatch(/^\d{1,2} de diciembre$/);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(lockLine({ personas: 1, plan: 'core_2d1n_chivor' })).toContain('Para 1 persona,');
     const retargetLock = (quoteRequestedThisTurn: boolean): string => /QUOTE LOCK:[^\n]*/.exec(assembleSystemPrompt({ skills: loadSkills(), lang: 'es', entryMarker: { code: 'R01', temperature: 'retargeting' }, retargetingWithHistory: true, quoteRequestedThisTurn, collectedFields: { personas: 1, plan: 'prime_2d1n_chivor' } }))?.[0] ?? '';
     // A return without a price question gets no total (live ES 2026-11-18: the model priced it anyway).
