@@ -59,7 +59,10 @@ function normalizeAffirmatives(norm: string): string {
 }
 
 /** Single-token trailing courtesy. `por favor` is handled as a pair below. */
-const TRAILING_COURTESY = new Set(['gracias', 'thanks', 'please', 'porfa', 'porfavor']);
+const TRAILING_COURTESY = new Set(['gracias', 'thanks', 'please', 'porfa', 'porfavor', 'porfis']);
+
+/** A courtesy that is the whole reply to "¿te puedo escribir?" is a yes (live 2026-12 "Porfavor"). */
+const BARE_COURTESY_YES = new Set(['por favor', 'porfavor', 'porfa', 'porfis', 'x favor', 'por fa', 'please']);
 
 /**
  * Strips a leading greeting and any trailing courtesy so the ≤6-word test measures
@@ -266,7 +269,7 @@ const CUSTOMER_WILL_CONTACT =
  */
 export function isGreetingOnly(text: string): boolean {
   const norm = normalizeAffirmatives(normalize(text));
-  return norm.length > 0 && stripCourtesyFrame(norm).length === 0;
+  return norm.length > 0 && !BARE_COURTESY_YES.has(norm) && stripCourtesyFrame(norm).length === 0;
 }
 
 /**
@@ -298,6 +301,26 @@ export function isAskSupersededBy(later: readonly { direction: 'inbound' | 'outb
   return false;
 }
 
+// "escríbanos por aquí", "me avisas", "write me": the customer asks US to write.
+const INVITES_CONTACT = /\b(?:escrib(?:e|a|an|eme|ame|anme|enos|anos|annos)|avis(?:e|a|en|ame|eme|enme|anos|enos)|me (?:escribes?|escriben|escriba|avisas?|avisan)|nos (?:escribes?|escriben|avisas?|avisan)|(?:write|text|message) (?:me|us)|let (?:me|us) know)\b/;
+
+/**
+ * A long reply that opens with a clear yes and then asks us to write: "¡Claro que sí! Con
+ * gusto, escríbanos por aquí con novedades y fotos…" (live 2026-12-28 was read as
+ * ambiguous, so the customer was asked again). Any refusal, promise to write first or
+ * commercial object keeps it ambiguous.
+ */
+function isLongContactGrant(text: string): boolean {
+  const clauses = text.split(/[.!?¡¿,;\n]+/).map(clause => normalizeAffirmatives(normalize(clause))).filter(Boolean);
+  const whole = clauses.join(' ');
+  if (DECLINE_ANYWHERE.some(phrase => containsPhrase(whole, phrase))) return false;
+  if (CUSTOMER_WILL_CONTACT.test(whole) || COMMERCIAL_OBJECT_VETO.test(whole)) return false;
+  // Greeting and our name may come first, never a sentence of content.
+  const opening = clauses.slice(0, 3).findIndex(clause => AFFIRM.includes(clause));
+  if (opening < 0 || clauses.slice(0, opening).some(clause => clause.split(' ').length > 3)) return false;
+  return clauses.slice(opening + 1).some(clause => INVITES_CONTACT.test(clause));
+}
+
 export type ConsentDecision = 'affirm' | 'decline' | 'ambiguous';
 
 /**
@@ -321,12 +344,14 @@ export function classifyConsentReply(text: string): ConsentDecision {
   // length test so the elongation cannot push a one-word reply out of the window.
   const normalized = normalizeAffirmatives(norm);
 
+  if (BARE_COURTESY_YES.has(normalized)) return 'affirm';
+
   // Politeness is not part of the answer, so it is stripped before the ≤6-word test.
   const stripped = stripCourtesyFrame(normalized);
 
   const words = stripped.split(' ').filter(word => word.length > 0);
   // Long messages are a real conversation turn, not a yes/no answer.
-  if (words.length > 6) return 'ambiguous';
+  if (words.length > 6) return isLongContactGrant(text) ? 'affirm' : 'ambiguous';
   if (words.length === 0) return 'ambiguous';
 
   if (DECLINE.includes(stripped)) return 'decline';
@@ -652,6 +677,22 @@ export function isFollowupPermissionQuestion(text: string): boolean {
   // in the ask validator. No "cuente": "¿te gustaría que te cuente el PRIME?" is sales.
   return isExplicitPermissionQuestion(text)
     || LEGACY_FOLLOWUP_ASK.test(normalize(splitAtQuestion(text).question));
+}
+
+/**
+ * The bot offered on its own to write later ("¿Quieres que te avise por acá cuando salgan
+ * las de junio?"), outside a tracked ask. Live 2026-12-25 the customer said "Si por favor",
+ * nothing was recorded, and the next day the bot asked for the same permission again. The
+ * team's answer about a date or a spot is not marketing, and an A/B question has no plain yes.
+ */
+export function isFollowupOffer(text: string): boolean {
+  const end = text.lastIndexOf('?');
+  if (end < 0) return false;
+  const head = text.slice(0, end);
+  const question = normalize(head.slice(Math.max(...['.', '!', '\n', '¿'].map(mark => head.lastIndexOf(mark))) + 1));
+  if (SALES_DELIVERABLE.test(question) || /\b(?:equipo|confirm\w*|respuesta|valid\w*|team|spot|o|or)\b/.test(question)) return false;
+  return /\b(?:te|le|les) (?:puedo )?(?:escrib\w+|avis\w+|contact\w+)\b.*\b(?:mas adelante|novedades|cuando (?:salg|sal|hay|abr|publi|se publi)\w*)/.test(question)
+    || /\b(?:i|we) (?:can )?(?:write|text|message|let) you\b.*\b(?:later|news|updates|when (?:the )?\w+ (?:dates|trips)|come out|published)\b/.test(question);
 }
 
 /**

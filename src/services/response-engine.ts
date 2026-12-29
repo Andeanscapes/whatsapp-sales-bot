@@ -13,7 +13,7 @@ import { RoutedLlmClient } from './llm/routed-llm-client.js';
 import { runLeadAnalysis } from './lead-analysis-runner.js';
 import type { LlmTurn } from './llm/llm-client.js';
 import type { AvailabilityRequest, MergedQualification, OutboundDateAction, ProcessMessageInput, ProcessMessageOutput } from './types.js';
-import { getActiveExperience, getSiteCommonQuestions, getFutureAvailableDatesForPlan, getGalleryImages, getPlans, hasPublicPaymentFacts, isPlanPaused, isPricingAvailable, getPublicPaymentFactsForPlan, hasMultipleExperiences, getExperiences, scopeSkillsToExperience, getDynamicPlanImages, getOwnerImage, getSiteFallbackGalleryTheme, scopeGalleryToPlan, resolveCurrentPlanId, getCultureVideoLinks, getPlanVideoLinks, getAgePolicy, getPlanAddon, getAddonAliases } from './product-registry.js';
+import { getActiveExperience, getSiteCommonQuestions, getFutureAvailableDatesForPlan, getGalleryImages, getPlans, hasPublicPaymentFacts, isPlanPaused, isPricingAvailable, getPublicPaymentFactsForPlan, hasMultipleExperiences, getExperiences, scopeSkillsToExperience, getDynamicPlanImages, getOwnerImage, getSiteFallbackGalleryTheme, scopeGalleryToPlan, resolveCurrentPlanId, getCultureVideoLinks, getPlanVideoLinks, getAgePolicy, getPlanAddon, getAddonAliases, getSites } from './product-registry.js';
 import type { ActiveExperience, PublicPaymentFacts } from './product-registry.js';
 import { calculatePerPersonEquivalent, calculatePriceQuote, findQuotedAlternative, getQuoteFingerprint, isQuoteFingerprintStale, quoteFingerprintPlanId, listCheaperPlanQuotes, formatCop, type TransportNeed } from './pricing-calculator.js';
 import {
@@ -33,6 +33,7 @@ import {
   isPlanQuestion,
   detectSite,
   resolveSiteContext,
+  adOpenerSite,
   siteChoiceThisTurn,
   isDateAskQuestion,
   resolveBrochurePlanId,
@@ -91,6 +92,7 @@ import {
   isGalleryConfirmation,
   detectProactiveLeadPain,
   isPaymentMethodsQuestion,
+  isPaymentQuestionOnly,
   isReservationDepositQuestion,
   requestedAvailabilityDay,
   qualificationSummary,
@@ -105,7 +107,7 @@ import {
   isPhotoSiteCorrection,
   promisesTeamValidation,
 } from './reply-guard.js';
-import { extractRequestedDayDates } from './date-canonicalizer.js';
+import { extractRequestedDayDates, MONTHS_ES } from './date-canonicalizer.js';
 import { findEntryMarker, parseEntryMarker } from './entry-marker.js';
 import { CONSENT_ASK_MARKER, classifyPendingConsentReply, isAskSupersededBy, isDuplicateConsentEcho, isFollowupPermissionQuestion, isGreetingOnly, validateConsentAsk } from './followup-consent.js';
 import { detectRequestedGalleryThemes, selectContextualImage } from './contextual-media.js';
@@ -873,6 +875,29 @@ export function selectCardPlans(input: CardPlanInput): string[] {
 
 const DATE_REQUEST_CUE = /\b(?:fechas?|fin(?:es)? de semana|puente|laboran|trabajan|abren|hay salida|para el|el dia|disponib\w*|cupos?|reserv\w*|viajar|ir el|podemos|se puede|dates?|weekend|available|availability|book\w*)\b/;
 
+/** Published start dates of the site (or of every site) as ISO days. */
+function publishedDays(skills: Skills, experience: ActiveExperience, siteId: string | null | undefined): Set<string> {
+  const plans = getPlans(experience).filter(plan => !siteId || plan.siteId === siteId);
+  return new Set(plans.flatMap(plan => getFutureAvailableDatesForPlan(skills, experience, plan.id).map(entry => entry.date)));
+}
+
+/** "22 al 25 de enero" with a departure on the 23: the published day inside the range is the date. */
+function publishedDayInRange(skills: Skills, experience: ActiveExperience, message: string, siteId: string | null | undefined): string | null {
+  const dates = extractRequestedDayDates(message);
+  if (dates.length < 2) return null;
+  const published = publishedDays(skills, experience, siteId);
+  const matches = dates.filter(date => published.has(date));
+  if (matches.length !== 1) return null;
+  const [, month, day] = matches[0].split('-').map(Number);
+  return `${day} de ${MONTHS_ES[month - 1]}`;
+}
+
+/** "2027-03-24, 2027-03-25" for a pair; "2027-03-24 a 2027-03-30" for a longer consecutive range. */
+function formatRequestedDates(dates: string[]): string {
+  const consecutive = dates.every((date, i) => i === 0 || Date.parse(date) - Date.parse(dates[i - 1]) === 86_400_000);
+  return dates.length > 2 && consecutive ? `${dates[0]} a ${dates[dates.length - 1]}` : dates.join(', ');
+}
+
 /**
  * Concrete future days the customer asks for when none is published for the site (any site
  * when none is known). Only the team can confirm such a date, so the turn opens the bridge.
@@ -892,8 +917,7 @@ function findUnpublishedRequestedDates(
   const norm = normalizeText(message);
   const readsAsRequest = isDateAskQuestion(lastAssistantQuestion) || norm.split(' ').length <= 8 || DATE_REQUEST_CUE.test(norm);
   if (!readsAsRequest) return null;
-  const plans = getPlans(experience).filter(plan => !siteId || plan.siteId === siteId);
-  const published = new Set(plans.flatMap(plan => getFutureAvailableDatesForPlan(skills, experience, plan.id).map(entry => entry.date)));
+  const published = publishedDays(skills, experience, siteId);
   return dates.some(date => published.has(date)) ? null : dates;
 }
 
@@ -1587,6 +1611,13 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     delete contextFields.collected_date;
     delete contextFields._relative_date_token;
   }
+  const publishedStart = !futureWindow && !availabilityDay && !dateDeclined && isDynamicDataFresh()
+    ? publishedDayInRange(skills, activeExperience, message, conversationSiteId)
+    : null;
+  if (publishedStart) {
+    contextFields.collected_date = publishedStart;
+    bookingFields.collected_date = publishedStart;
+  }
   const dateDeferredFlag = contextFields._date_deferred === true;
   const dateOptionsRequested = contextFields._date_options_requested === true;
   delete contextFields._date_deferred;
@@ -1732,13 +1763,15 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   if (!hasSafetyOverride && /\b(?:precio|valor|cuesta).{0,50}\bdepende.{0,50}\bfecha|\bdepende.{0,50}\bfecha/i.test(message)) {
     return fallbackOutput(skills.fallbackReplies[lang].priceDependsOnGroup);
   }
-  if (!hasSafetyOverride && customerContext.childAges?.[0] != null) {
-    // Under the catalog minimum age the team evaluates the case: same reply, plus an ops alert.
-    const minimumAge = getAgePolicy(activeExperience)?.minimumAge;
-    const underMinimumAge = minimumAge != null && customerContext.childAges.some(age => age < minimumAge);
+  // Only a child under the catalog minimum age gets the fixed reply and the ops alert: the
+  // team evaluates the case. Live 2026-12 an 8- and a 12-year-old, both allowed, were told the
+  // trip might not suit them; the model answers those with the catalog age policy.
+  const minimumAge = getAgePolicy(activeExperience)?.minimumAge;
+  const underAge = minimumAge != null ? customerContext.childAges?.find(age => age < minimumAge) : undefined;
+  if (!hasSafetyOverride && underAge !== undefined) {
     return fallbackOutput(
-      skills.fallbackReplies[lang].childSuitabilityBoundary.replace('{{age}}', String(customerContext.childAges[0])),
-      underMinimumAge ? { shouldAlertOwner: true, ownerAlertType: 'child_under_minimum_age' } : undefined,
+      skills.fallbackReplies[lang].childSuitabilityBoundary.replace('{{age}}', String(underAge)),
+      { shouldAlertOwner: true, ownerAlertType: 'child_under_minimum_age' },
     );
   }
 
@@ -1821,7 +1854,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   const availabilityRequest: AvailabilityRequest | undefined = requestedDate && typeof collectedFields.plan === 'string'
     ? { planId: collectedFields.plan, siteId: requestSiteId, date: requestedDate, published: true }
     : unpublishedDates
-      ? { planId: storedPlanId, siteId: requestSiteId, date: unpublishedDates.join(', '), published: false }
+      ? { planId: storedPlanId, siteId: requestSiteId, date: formatRequestedDates(unpublishedDates), published: false }
       : undefined;
   const notifyAvailabilityCheck = !!availabilityRequest;
   const depositQuestion = !consentAnswerTurn && isReservationDepositQuestion(message);
@@ -1842,8 +1875,13 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     || photoSiteCorrection;
 
   const largeGroupPeople = typeof dbQualification.personas === 'number' ? dbQualification.personas : null;
+  // The calculator quotes up to the catalog cap (10): those groups get their total and the
+  // team validates only the date. Above it the team quotes to measure.
+  const largeGroupQuotable = largeGroupPeople != null && isPricingAvailable(activeExperience)
+    && getPlans(activeExperience).some(plan => calculatePriceQuote(activeExperience, { planId: plan.id, people: largeGroupPeople }) != null);
   const largeGroupNeedsEscalate = largeGroupPeople != null
     && largeGroupPeople > skills.salesStrategy.maxGroupSizePerDate
+    && !largeGroupQuotable
     && !isReviewPause(message)
     && (introducedLargeGroup || isPriceQuestion(message) || detectsAvailabilityConfirmRequest(message));
   if (!hasSafetyOverride && largeGroupNeedsEscalate) {
@@ -1864,7 +1902,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     };
   }
 
-  if (!hasSafetyOverride && !depositQuestion && !isPlanPaused(activeExperience, typeof dbQualification.plan === 'string' ? dbQualification.plan : null) && conversationMode === 'human_pending' && isPaymentMethodsQuestion(message)) {
+  if (!hasSafetyOverride && !depositQuestion && !isPlanPaused(activeExperience, typeof dbQualification.plan === 'string' ? dbQualification.plan : null) && conversationMode === 'human_pending' && isPaymentQuestionOnly(message)) {
     const facts = getPublicPaymentFactsForPlan(skills, activeExperience, typeof dbQualification.plan === 'string' ? dbQualification.plan : null);
     const reply = skills.fallbackReplies[lang].humanPendingPaymentAck
       .replaceAll('{{methods}}', formatMethods(facts.methodNames, lang))
@@ -2061,9 +2099,12 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
       .flatMap(m => extractEmojis(m.content)),
   )];
   const resolvedExperienceId = selectedExperienceId ?? activeExperience.id;
+  // Photos only: before the customer chooses, the one destination their ad named owns the
+  // photos (live 2026-12 "¿Tienes fotos?" after a Chivor ad got the fixed stall instead).
+  const adSiteId = typeof safeCollected.plan === 'string' ? undefined : adOpenerSite(activeExperience, recentInboundBodies);
   const galleryPreferredSiteId = typeof safeCollected.plan === 'string'
     ? getPlans(activeExperience).find(plan => plan.id === safeCollected.plan)?.siteId
-    : conversationSiteId;
+    : conversationSiteId ?? adSiteId;
   const activePlanId = typeof safeCollected.plan === 'string' ? safeCollected.plan : null;
   const pausedPlanThisTurn = isPlanPaused(activeExperience, activePlanId);
   // Photos of a site the customer has not chosen: no themes this turn, so no retry and
@@ -2082,6 +2123,9 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     ? requestedPhotoSiteId
     : null;
   const photoRequestForOtherSite = otherSitePhotoRequest !== null;
+  // Several destinations and none known: the model asks which one; a stray marker is only stripped.
+  const photosNeedDestination = !galleryPreferredSiteId && getSites(activeExperience).length > 1
+    && (isGalleryRequest(message) || galleryContinuationRequest) && !isPlanBrochureRequest(message) && !photoSiteCorrection;
   // "brochure de la mas completa" asks for that plan's card without selecting it.
   const brochurePlanId = isPlanBrochureRequest(message)
     ? resolveBrochurePlanId(
@@ -2202,6 +2246,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     ],
     depositPercentFor: planId => getPublicPaymentFactsForPlan(skills, activeExperience, planId).depositPercent,
     customerAmounts: extractCopAmounts(message),
+    customerTexts: recentInboundBodies,
   };
   const quoteGuardActive = isPricingAvailable(activeExperience);
   // In-chat consent ask: once per consent session, after a postponement that follows a
@@ -2236,6 +2281,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     priorContext,
     returning: returningContext,
     returningPriceQuestion: returningTurn && isPriceQuestion(message),
+    priceAskedThisTurn: isPriceQuestion(message),
     leadPain: knownPain,
     // A returning customer asking the price gets a fresh QUOTE LOCK: the old quote is days
     // old and the PRECIO YA ENTREGADO cue would forbid the total they just asked for.
@@ -2270,6 +2316,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     galleryImagesRemaining,
     brochurePlanId,
     otherSitePhotoRequest,
+    photosNeedDestination,
     photoSiteCorrection,
     priceObjectionThisTurn,
     transportObjectionThisTurn,
@@ -2600,11 +2647,13 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     || videoOnlyRequest
     || galleryImagesRemaining <= 0
     || photoRequestForOtherSite
+    || photosNeedDestination
     || pausedPlanThisTurn;
   const mediaSendsAllowed = !mediaMarkerBlockedByOps;
   const selectedPlanSiteId = typeof merged.plan === 'string'
     ? activeExperience.plans.find(plan => plan.id === merged.plan)?.siteId
     : conversationSiteId;
+  const mediaSiteId = selectedPlanSiteId ?? (typeof merged.plan === 'string' ? undefined : adSiteId);
   const replyGallerySkills = scopeGalleryToPlan(skills, typeof merged.plan === 'string' ? merged.plan : null);
   let requestedGalleryImageUrls: string[] = [];
   let mediaMarkerUnresolved = false;
@@ -2630,11 +2679,11 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
           replyGallerySkills,
           galleryMarkerThemes,
           activeExperience.id,
-          selectedPlanSiteId,
+          mediaSiteId,
           getSiteFallbackGalleryTheme(
             replyGallerySkills,
             activeExperience.id,
-            selectedPlanSiteId,
+            mediaSiteId,
             typeof merged.plan === 'string' ? merged.plan : null,
           ),
         )
@@ -2740,8 +2789,12 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
         shouldSendOwnerImage: false, shouldSendGalleryImages: false, shouldSendImage: false, priceJustGiven: false,
       };
     }
+    // A price blocked for want of a trustworthy group size asks for it instead of stalling.
+    const groupSizeOpen = safetyFailReason === 'quote_mismatch'
+      && (typeof merged.personas !== 'number' || finalQuoteMismatches.some(mismatch => mismatch.unverifiedGroup));
     return {
-      reply: skills.fallbackReplies[lang].aiFailureQualified, shouldSendReply: true,
+      reply: groupSizeOpen ? skills.fallbackReplies[lang].clarifyPeople : skills.fallbackReplies[lang].aiFailureQualified,
+      shouldSendReply: true,
       leadScore: hybrid.score, usedAi: true, shouldAlertOwner: true, ownerAlertType,
       shouldSendOwnerImage: false, shouldSendGalleryImages: false, shouldSendImage: false, priceJustGiven: false,
     };
@@ -2945,10 +2998,13 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   // A call request pages the team on any turn, including a consent answer: it is an ops
   // alert, not close inference, and the score stays frozen. A bare "sí" is not one.
   const callRequested = isCallRequest(message);
-  const shouldAlertOwner = needsHumanEffective || (!closeAcknowledgment && !availabilityDay && !depositQuestion && hybrid.isHot && pricePresented) || mediaReplyFailure || callRequested;
+  // A quotable group of 9-10 is not handed off, but the team still hears about it once.
+  const largeGroupNotice = introducedLargeGroup && largeGroupQuotable;
+  const hotLead = !closeAcknowledgment && !availabilityDay && !depositQuestion && hybrid.isHot && pricePresented;
+  const shouldAlertOwner = needsHumanEffective || hotLead || mediaReplyFailure || callRequested || largeGroupNotice;
   const ownerAlertType = mediaReplyFailure
     ? 'media_marker_unhonoured'
-    : needsHumanEffective ? 'reservation_handoff' : callRequested ? 'call_requested' : 'hot_lead';
+    : needsHumanEffective ? 'reservation_handoff' : callRequested ? 'call_requested' : largeGroupNotice && !hotLead ? 'large_group' : 'hot_lead';
 
   // Explicitly requested photos ship even on a handoff or soft-unsafe turn. Those
   // guards exist to keep UNSOLICITED sales media off a sensitive reply — but the

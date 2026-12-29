@@ -219,7 +219,7 @@ const CHILD_COUNT_WORDS: Record<string, number> = {
   seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10,
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
 };
-const ADULT_COUNT_RE = new RegExp(String.raw`\b${COUNT_TOKEN}\s*(?:adulto(?:s)?|adulta(?:s)?|adults?)\b`, 'i');
+const ADULT_COUNT_RE = new RegExp(String.raw`\b${COUNT_TOKEN}\s*(?:personas\s+)?(?:adulto(?:s)?|adulta(?:s)?|adults?)\b`, 'i');
 const CHILD_COUNT_RE = new RegExp(String.raw`\b${COUNT_TOKEN}\s*(?:ninos?|ninas?|child(?:ren)?|kids)\b`, 'i');
 // "mi esposa y mis 2 hijos", "mi pareja y yo con nuestros dos hijos": the speaker, the partner
 // and the counted children. Live 2.7.0 (2026-12): a family of 4 was quoted "para 2 personas".
@@ -260,6 +260,14 @@ function childAgesFromList(text: string): number[] | null {
   if (pluralNoun && ages.length < 2) return null;
   if (!pluralNoun && ages.length !== 1) return null;
   return ages;
+}
+
+/** "8 personas adultas y 2 de 13 años": minors counted by age, with no child noun. */
+function minorsByAge(normalized: string): number[] | null {
+  const groups = [...normalized.matchAll(new RegExp(String.raw`\b${COUNT_TOKEN}\s+de\s+(\d{1,2})(?=\s+anos\b|\s+y\s+${COUNT_TOKEN}\s+de\s+\d{1,2}\s+anos\b)`, 'g'))]
+    .map(match => ({ count: parseCountWord(match[1]), age: Number(match[2]) }));
+  if (groups.length === 0 || groups.some(({ count, age }) => count == null || count > 10 || age >= 18)) return null;
+  return groups.flatMap(({ count, age }) => Array.from({ length: count ?? 0 }, () => age));
 }
 
 function parseCountWord(raw: string): number | null {
@@ -838,6 +846,17 @@ export function extractBookingFields(text: string, experience?: ActiveExperience
   }
 
   if (!fields.collected_date) {
+    // "13 y 14 de marzo", "22 al 25 de enero", "30-31 enero": the trip starts on the first
+    // day. "y" only joins consecutive days, so "somos 4 y 14 de marzo" keeps the 14.
+    const range = text.match(/\b(\d{1,2})\s*(-|–|y|al?|and|to)\s*(?:el\s+)?(\d{1,2})\s+(?:de\s+)?(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(\s+de\s+\d{4})?\b/i);
+    if (range) {
+      const [first, last] = [Number(range[1]), Number(range[3])];
+      const joined = /^(?:y|and)$/i.test(range[2]) ? last === first + 1 : last > first;
+      if (first >= 1 && last <= 31 && joined) fields.collected_date = `${first} de ${range[4]}${range[5] ?? ''}`.toLowerCase();
+    }
+  }
+
+  if (!fields.collected_date) {
     // "28 noviembre" drops the "de"; store the canonical "28 de noviembre" so it is
     // a day-level date, not month-only discovery. Without "de" the number must open
     // the clause or follow "el": "somos 2 noviembre" is a group size, not a day.
@@ -866,9 +885,11 @@ export function extractBookingFields(text: string, experience?: ActiveExperience
   const adultsNum = adultsMatch ? parseCountWord(adultsMatch[1]) : null;
   // "2 adultos y mis hijos de 16 y 12 años": children named by age, no count word.
   const childAges = adultsNum != null && !childMatch ? childAgesFromList(text) : null;
+  const minorAges = adultsNum != null && !childMatch && !childAges ? minorsByAge(normalized) : null;
   const childrenNum = childMatch
     ? parseCountWord(childMatch[1])
-    : childAges ? childAges.length : null;
+    : childAges?.length ?? minorAges?.length ?? null;
+  if (minorAges) fields.collected_child_ages_json = JSON.stringify(minorAges);
   if (childAges) fields.collected_child_ages_json = JSON.stringify(childAges);
   const explicitlyNoChildren = /\b(?:sin|no (?:hay|van|vamos con|tenemos|llevamos))\s+(?:ninos?|ninas?|hijos?|children|kids)\b/i.test(normalized);
   const hasAdultCount = adultsNum != null;
@@ -945,7 +966,7 @@ export function extractBookingFields(text: string, experience?: ActiveExperience
   }
 
   // "Empareja por ahora" (live 2026-11-18) is "en pareja" typed together.
-  const couplePattern = /\b(?:couple|pareja|empareja|enpareja|dos personas|2 personas|dos pilotos|mi esposo y yo|mi esposa y yo|mi novio y yo|mi novia y yo|mi pareja y yo|mi hija y yo|mi hijo y yo|mi (?:mam[aá]|madre|made) y yo|vamos dos|somos dos|somos 2|vamos 2|por ahora dos)\b/i;
+  const couplePattern = /\b(?:couple|pareja|empareja|enpareja|dos personas|2 personas|dos pilotos|mi esposo y yo|mi esposa y yo|mi novio y yo|mi novia y yo|mi pareja y yo|mi hija y yo|mi hijo y yo|mi (?:mam[aá]|madre|made) y yo|vamos dos|somos dos|somos 2|vamos 2|por ahora dos|(?:voy|ir[ií]a|viajo|viajar[ií]a|quiero ir|me gustar[ií]a ir)\s+con\s+(?:otra|una|1)\s+(?:persona|amig[oa])|otra persona y yo|yo y otra persona|with (?:one|another) (?:other )?(?:person|friend))\b/i;
   const soloPattern = /\b(?:sola|solo|voy sola|voy solo|ir[ií]a sola|ir[ií]a solo|yo sola|yo solo|una persona|1 persona|just me|only me|me alone|solo traveler)\b/i;
   const ambiguousParty = isAmbiguousPartyComparison(text);
   if (couplePattern.test(text) && !fields.collected_people && !ambiguousParty && !mixedAdultsAndChildren) {
@@ -1101,6 +1122,19 @@ function extractPeopleFromReply(text: string): number | null {
   return null;
 }
 
+// Autocorrect turns the plan name into another word. Live 2026-12 "Vote" and "Corte" answered
+// "¿CORE o PRIME?" and stored nothing. Read only as the whole answer to that question.
+const PLAN_TYPOS: Record<string, string> = {
+  corte: 'core', vote: 'core', cote: 'core', kore: 'core', cor: 'core', coree: 'core',
+  peime: 'prime', prine: 'prime', prim: 'prime', prome: 'prime', primer: 'prime',
+};
+
+function planTypo(message: string, lastQuestion: string | null): string | null {
+  if (!lastQuestion || !/\bcore\b/i.test(lastQuestion) || !/\bprime\b/i.test(lastQuestion)) return null;
+  const word = normalizeText(message).trim().replace(/^(?:el|la|the)\s+/, '');
+  return Object.hasOwn(PLAN_TYPOS, word) ? PLAN_TYPOS[word] : null;
+}
+
 /** The bot's question asks how many travel ("¿cuántas personas?", "¿solo, en pareja o en grupo?"). */
 export function isGroupSizeQuestion(question: string): boolean {
   const norm = normalizeText(question);
@@ -1240,7 +1274,7 @@ export function contextAwareExtract(message: string, repos: Repositories, phone:
     }
   }
 
-  const explicitPlan = experience ? detectPlan(norm, experience, preferredSiteId) : null;
+  const explicitPlan = experience ? detectPlan(planTypo(norm, lastQuestion) ?? norm, experience, preferredSiteId) : null;
   if (explicitPlan) fields.collected_plan = explicitPlan;
 
   if (!explicitPlan && experience) {
@@ -1440,6 +1474,23 @@ function sameLanguageAsPrevious(repos: Repositories, phone: string, message: str
 }
 
 /**
+ * One message in another language ("Should I just do just him? I have a cat") is answered
+ * in it, but does not own the chat: the next neutral answer ("No", "ok") goes back to the
+ * language the customer used before it. Live 2026-12-22 that "No" got an English fixed reply.
+ */
+function strayLanguageSwitch(repos: Repositories, phone: string, message: string, stored: string): string | null {
+  const earlier = repos.message.getLastInboundBodies(phone, 6)
+    .map(row => row.body ?? '')
+    .filter((body, index) => !(index === 0 && body === message))
+    .map(body => ({ lang: detectMessageLanguage(body)?.lang ?? null, asked: detectExplicitLanguageSwitch(body) !== null || detectAdOpenerLanguage(body) !== null }))
+    .filter(entry => entry.lang !== null || entry.asked);
+  const [latest, ...before] = earlier;
+  if (!latest || latest.asked || latest.lang !== stored || before.length < 2) return null;
+  const previous = before[0].lang;
+  return previous !== null && previous !== stored && before[1].lang === previous ? previous : null;
+}
+
+/**
  * Reply language for this turn. Order: an explicit request, then a new ad opener, then
  * the message itself. A message with two or more words of another language switches at
  * once ("Entre el basic y el core" in an English chat). A single word ("En pareja!",
@@ -1466,7 +1517,7 @@ export function resolveTurnLanguage(repos: Repositories, phone: string, message:
   } else if (detected && sameLanguageAsPrevious(repos, phone, message, detected.lang)) {
     replyLanguage = detected.lang;
   } else {
-    replyLanguage = stored;
+    replyLanguage = strayLanguageSwitch(repos, phone, message, stored) ?? stored;
   }
 
   return {

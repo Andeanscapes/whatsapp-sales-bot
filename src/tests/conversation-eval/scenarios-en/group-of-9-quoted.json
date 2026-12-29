@@ -1,0 +1,68 @@
+{
+  "id": "group-of-9-quoted",
+  "source": "2.9.0 log audit: a group of 9 waited for the team although the calculator covers up to 10. The bot quotes the total; the team only validates the date.",
+  "lang": "en",
+  "tags": [
+    "live",
+    "release-2.9.1"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "criteria": [
+    {
+      "id": "total",
+      "rule": "reply_must_match",
+      "patterns": [
+        "4[.,]275[.,]000"
+      ],
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "pages-team",
+      "rule": "output_flag_equals",
+      "flag": "shouldAlertOwner",
+      "expected": true,
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "one-question",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 3,
+      "weight": 1,
+      "critical": false
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hello, I am interested in Chivor",
+      "mockReply": "Hi! Are you travelling alone, as a couple or in a group?",
+      "replay": true,
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "The CORE plan",
+      "mockReply": "CORE, two days in Chivor. How many are travelling?",
+      "replay": true,
+      "seedQualification": {
+        "plan": "core_2d1n_chivor"
+      },
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "We are 9 people, how much is it?",
+      "mockReply": "For 9 people, CORE comes to *$4,275,000 COP*. The team checks that the date has room for everyone. Which date works for you?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

@@ -3069,12 +3069,14 @@ describe('processMessage', () => {
     vi.mocked(checkBudget).mockReturnValue({ aiAllowed: true });
     vi.mocked(checkTimeWindow).mockReturnValue({ isLimited: false });
     const phone = `5730097710${70 + age}`;
+    mockLlmComplete.mockResolvedValue(fromOld({ response: { reply: 'Con esa edad puede ir. ¿Qué fecha les sirve?' } }));
     repos.conversation.upsert(phone, { collected_people: 3, lead_score: 40 });
     const result = await processMessage({ repos, customerPhone: phone, message: `Vamos con un niño de ${age} años` });
-    expect(result.usedAi).toBe(false);
+    // Over the minimum age the model answers with the catalog age policy.
+    expect(result.usedAi).toBe(!alerts);
     expect(result.reply).not.toMatch(/\$|COP/);
     expect(result.shouldAlertOwner).toBe(alerts);
-    expect(result.ownerAlertType).toBe(alerts ? 'child_under_minimum_age' : undefined);
+    expect(result.ownerAlertType === 'child_under_minimum_age').toBe(alerts);
   });
 
   // The ad opener needs one destination on sale: with two, the destination question owns the

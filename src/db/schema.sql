@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   handed_off_at TEXT,
   last_bridge_chat TEXT,
   last_bridge_closed_at TEXT,
+  operator_hold_until TEXT,
   soft_closed_at TEXT,
   gallery_nudged_at TEXT,
   converted_at TEXT,

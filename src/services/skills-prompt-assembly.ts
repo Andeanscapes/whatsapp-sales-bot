@@ -799,6 +799,8 @@ export interface AssembleSystemPromptInput {
   brochurePlanId?: string | null;
   /** Site the customer asked photos for, when different from their stored plan's site. */
   otherSitePhotoRequest?: string | null;
+  /** Photos asked with several destinations and none known: ask which one first. */
+  photosNeedDestination?: boolean;
   /**
    * The customer says already-sent photos belong to another site. A correction,
    * not a destination switch: the model must not confirm it verified the photos.
@@ -825,6 +827,8 @@ export interface AssembleSystemPromptInput {
   videoLinks?: SelectedVideoLink[];
   /** A returning customer asked the price this turn: answer it (fresh QUOTE LOCK), not the blocker question. */
   returningPriceQuestion?: boolean;
+  /** This inbound asks a price. */
+  priceAskedThisTurn?: boolean;
   /** Language the reply must be written in (any detected code); defaults to `lang`. */
   replyLanguage?: string;
   /** The customer switched language on this message. */
@@ -975,7 +979,7 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
   systemPrompt: string;
   quotePhoto?: { planId: string; siteId: string; theme: string };
 } {
-   const { skills, lang, collectedFields, salesPhase, customerContext, selectedExperienceId, entryMarker, priorContext, retargetingWithHistory, entryOpeningTurn, returning, leadPain, priceGiven, latestCustomerMessage, otherQuestionThisTurn, dateSelectedThisTurn, planSelectedThisTurn, closeCtaAcceptedThisTurn, unpublishedDateRequested, reservationRequestedThisTurn, proactiveMode, persuasionPhotoThemes, persuasionRetryInstruction, consentAskRetryInstruction, reaskAfterOptOut, consentAcceptedThisTurn, inChatConsentAsk, arrivalNight, acceptedAddonIds, followupReopenedThisTurn, usedEmojis, galleryShown, galleryRequestThemes, galleryImagesRemaining, galleryRetryInstruction, advanceQuestionRetryInstruction, quoteRetryInstruction, quoteScenario, brochurePlanId, otherSitePhotoRequest, photoSiteCorrection, priceObjectionThisTurn, transportObjectionThisTurn, pauseSummaryAlreadySent, adOpeningTurn, pendingPriceQuestion, requestedPlanIds, greetingPhotoTurn, quoteRequestedThisTurn, videoRequested, videoLinks, replyLanguage, languageSwitchedThisTurn, returningPriceQuestion } = input;
+   const { skills, lang, collectedFields, salesPhase, customerContext, selectedExperienceId, entryMarker, priorContext, retargetingWithHistory, entryOpeningTurn, returning, leadPain, priceGiven, latestCustomerMessage, otherQuestionThisTurn, dateSelectedThisTurn, planSelectedThisTurn, closeCtaAcceptedThisTurn, unpublishedDateRequested, reservationRequestedThisTurn, proactiveMode, persuasionPhotoThemes, persuasionRetryInstruction, consentAskRetryInstruction, reaskAfterOptOut, consentAcceptedThisTurn, inChatConsentAsk, arrivalNight, acceptedAddonIds, followupReopenedThisTurn, usedEmojis, galleryShown, galleryRequestThemes, galleryImagesRemaining, galleryRetryInstruction, advanceQuestionRetryInstruction, quoteRetryInstruction, quoteScenario, brochurePlanId, otherSitePhotoRequest, photosNeedDestination, photoSiteCorrection, priceObjectionThisTurn, transportObjectionThisTurn, pauseSummaryAlreadySent, adOpeningTurn, pendingPriceQuestion, requestedPlanIds, greetingPhotoTurn, quoteRequestedThisTurn, videoRequested, videoLinks, replyLanguage, languageSwitchedThisTurn, returningPriceQuestion, priceAskedThisTurn } = input;
 
   const personality = substituteTokens(readPrompt('seller-personality.skill.md'));
   // entry-strategy must precede cold-info-handler: the first-turn handler reads the
@@ -1082,7 +1086,16 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
       // suppressed by `returnWithoutPriceAsk` (live ES CI 2026-11-24,
       // entry-retarget-R01-with-history 53). The explicit token ban is the wording
       // APERTURA DE ANUNCIO has carried in production since 2.5.1.
-      runtime.push('RETORNO CON HISTORIAL: el cliente ya escribió antes. Aplica §T2 Retarget de whatsapp-sales: retoma solo lo que CONTEXTO PREVIO y el historial muestran (sin datos, no inventes familiaridad) y una sola pregunta por el freno. Sin presentación. Sin precios, sin $, sin COP, sin totales, sin "desde" y sin anticipo, aunque el CATALOGO los traiga o el cliente los pida: en este turno solo diagnosticas el freno.');
+      // A return that ASKS the price or the dates is answered first (live 2026-12: "¿cuánto
+      // vale?" got only the blocker question); the ban holds for whatever was not asked.
+      const asks = latestCustomerMessage ?? '';
+      const asksPrice = !!priceAskedThisTurn;
+      const asksDates = /\b(?:fechas?|cu[aá]ndo|salidas?|disponib\w*|dates?|when|availab\w*)\b/i.test(asks);
+      const priceBan = 'Sin precios, sin $, sin COP, sin totales, sin "desde" y sin anticipo, aunque el CATALOGO los traiga';
+      const returnRules = asksPrice || asksDates
+        ? `El cliente pregunta ${[...(asksPrice ? ['el precio'] : []), ...(asksDates ? ['las fechas'] : [])].join(' y ')}: respóndelo primero con los datos de RUNTIME y CATALOGO${asksPrice ? ' (total solo de QUOTE LOCK; si falta grupo, destino o plan, pide ese dato como única pregunta)' : `. ${priceBan}`}, y cierra con una sola pregunta.`
+        : `Una sola pregunta por el freno. ${priceBan}: en este turno solo diagnosticas el freno.`;
+      runtime.push(`RETORNO CON HISTORIAL: el cliente ya escribió antes. Aplica §T2 Retarget de whatsapp-sales: retoma solo lo que CONTEXTO PREVIO y el historial muestran (sin datos, no inventes familiaridad). Sin presentación. ${returnRules}`);
       runtime.push('Si el cliente ya expresó interés por una ruta en un vehículo concreto, nombra ese vehículo en la primera frase, aunque no haya elegido plan. No basta con recordar el destino o el grupo. Usa solo sus mensajes, nunca deduzcas el vehículo del marcador.');
     }
   }
@@ -1182,7 +1195,11 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
   }
   const knownPeople = collectedFields?.personas;
   if (typeof knownPeople === 'number' && knownPeople > skills.salesStrategy.maxGroupSizePerDate) {
-    runtime.push(`GRUPO GRANDE: ${knownPeople} personas (max regular ${skills.salesStrategy.maxGroupSizePerDate}). El equipo debe validar capacidad y precio exacto. No inventes.`);
+    const quotable = isPricingAvailable(activeExperience)
+      && activePlans.some(plan => calculatePriceQuote(activeExperience, { planId: plan.id, people: knownPeople }) != null);
+    runtime.push(quotable
+      ? `GRUPO GRANDE: ${knownPeople} personas (max regular por fecha ${skills.salesStrategy.maxGroupSizePerDate}). Da el total normal de QUOTE LOCK; el equipo solo debe validar que la fecha tenga cupo para el grupo completo. No confirmes cupo.`
+      : `GRUPO GRANDE: ${knownPeople} personas (max regular ${skills.salesStrategy.maxGroupSizePerDate}). El equipo debe validar capacidad y precio exacto. No inventes.`);
   }
   // QUOTE LOCK only when the plan is genuinely settled: either the customer chose
   // it, or the experience has exactly one plan so there is nothing to choose.
@@ -1608,7 +1625,7 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
         ? `For ${quote.people} ${quote.people === 1 ? 'person' : 'people'}, the plan comes to ${formatMoney(amount, quote.currency, 'en')} ${quote.currency}`
         : `Para ${quote.people} ${quote.people === 1 ? 'persona' : 'personas'}, el plan queda en ${formatMoney(amount, quote.currency)} ${quote.currency}`;
       runtime.push(
-        `QUOTE LOCK: escribe "${quoteSentence}". Copia esas personas y ese total; no recalcules ni redondees otra cifra.${transportBreakdown(activeExperience, lockedPlanId, quote, lang === 'en' ? 'en' : 'es')}${quote.requiresTransportConfirmation ? '' : perPersonQuoteCue(amount, quote.people, quote.currency, lang === 'en' ? 'en' : 'es')}${transportNote}${diagnosisTurn ? ' Turno de retorno: diagnostica el freno primero; usa este total solo si el cliente pide el precio.' : ' Este turno entrega ese total; no lo pospongas para despues de preguntar fecha o mes.'}${openingCue}${planNameCue}${dayTripCue}${noDayClose}${sizeCue}`,
+        `QUOTE LOCK: escribe "${quoteSentence}". Copia esas personas y ese total; no recalcules ni redondees otra cifra.${transportBreakdown(activeExperience, lockedPlanId, quote, lang === 'en' ? 'en' : 'es')}${quote.requiresTransportConfirmation ? '' : perPersonQuoteCue(amount, quote.people, quote.currency, lang === 'en' ? 'en' : 'es')}${transportNote}${diagnosisTurn && !(retargetingWithHistory && priceAskedThisTurn) ? ' Turno de retorno: diagnostica el freno primero; usa este total solo si el cliente pide el precio.' : ' Este turno entrega ese total; no lo pospongas para despues de preguntar fecha o mes.'}${openingCue}${planNameCue}${dayTripCue}${noDayClose}${sizeCue}`,
       );
     }
   }
@@ -1675,6 +1692,9 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
   }
   if (otherSitePhotoRequest) {
     runtime.push(`CLIENTE PIDIO FOTOS DE OTRO SITIO: "${otherSitePhotoRequest}". No emitas [[FOTOS:...]] en este turno. Pregunta si quiere revisar los planes y la info de ese sitio primero, y avanza en la conversacion.`);
+  }
+  if (photosNeedDestination) {
+    runtime.push(`FOTOS SIN DESTINO: pidió fotos y aún no eligió destino. No emitas [[FOTOS:...]] ni prometas enviarlas ya: di en media frase que cada destino tiene las suyas y pregunta cuál quiere ver${sites.length > 0 ? ` (${joinList(sites.map(site => site.name ?? site.id), 'o')})` : ''}. Es la única pregunta de este turno.`);
   }
   if (photoSiteCorrection) {
     runtime.push('CLIENTE CUESTIONA EL SITIO DE LAS FOTOS. Su afirmacion no esta verificada: no confirmes la procedencia ni digas que comprobaste las imagenes. El reclamo por si solo no cambia el destino; respeta cualquier eleccion explicita de este turno. Aplica §GALERIA y los temas del pedido; sin destino elegido, pregunta cual quiere.');

@@ -6,7 +6,7 @@ import type { ProcessMessageOutput } from '../services/types.js';
 import { env } from '../config/env.js';
 import { getSkills } from '../services/skill-loader.js';
 import { buildHandedOffReply, isConsentAskSuperseded, isOptOutMessage, processMessage } from '../services/response-engine.js';
-import { classifyPendingConsentReply, consentCycleKey } from '../services/followup-consent.js';
+import { classifyConsentReply, classifyPendingConsentReply, consentCycleKey, isFollowupOffer } from '../services/followup-consent.js';
 import { sendText, sendImageUrl, downloadMedia, WhatsAppSendError, MAX_IMAGE_CAPTION_CHARS, type TextSendResult } from '../services/whatsapp-client.js';
 import { isBusinessScopedUserId } from '../services/business-scoped-user-id.js';
 import { sendTelegramDocument } from '../services/telegram-document.js';
@@ -853,6 +853,11 @@ async function alertPaymentReceipt(repos: Repositories, msg: ExtractedMessage): 
  * of closing. Before this, an owner who closed `/chat` never heard from the lead again.
  */
 function leadNoticeChat(repos: Repositories, phone: string): string | null {
+  // The teammate who was mid-conversation hears it first, whatever line owns the lead.
+  if (repos.conversation.isOperatorHeld(phone)) {
+    const heldBy = repos.conversation.getByPhone(phone)?.last_bridge_chat;
+    if (heldBy && isBridgeTelegramChat(heldBy)) return heldBy;
+  }
   const assignment = repos.conversation.getAssignment(phone);
   if (assignment && getLineById(assignment.assignedLineId)?.type === 'bridge') return assignment.assignedAgentChat;
   const conversation = repos.conversation.getByPhone(phone);
@@ -921,7 +926,10 @@ export async function notifyAssignedLineIfDormant(repos: Repositories, msg: Extr
     } else if (msg.type !== 'text' && msg.text.trim().length === 0) {
       await sendTelegramMessage(chatId, bridgeMessages.dormantBridgeOtherMediaNotice(msg.from, msg.type));
     } else {
-      await sendTelegramMessage(chatId, bridgeMessages.dormantBridgeNotice(msg.from, msg.text));
+      const notice = mode === 'bot' && repos.conversation.isOperatorHeld(msg.from)
+        ? bridgeMessages.operatorHoldNotice
+        : bridgeMessages.dormantBridgeNotice;
+      await sendTelegramMessage(chatId, notice(msg.from, msg.text));
     }
   } catch {
     // best-effort; never short-circuit the bot
@@ -1055,6 +1063,24 @@ export function resolveCustomerKey(repos: Repositories, msg: ExtractedMessage): 
   }
 }
 
+/**
+ * A yes to the bot's own offer to write later, when no ask is tracked. Only a clear yes to
+ * the newest message counts; a refused, revoked or opted-out customer never gets here.
+ */
+function acceptsUntrackedFollowupOffer(
+  repos: Repositories,
+  phone: string,
+  text: string,
+  subscription: { status: string } | null | undefined,
+): boolean {
+  if (!env.FOLLOWUP_CONSENT_ASK_ENABLED || (subscription && subscription.status !== 'unasked')) return false;
+  if (repos.optOut.isOptedOut(phone) || repos.followupConsentGrant.latestCustomerDecision(phone)?.decision === 'decline') return false;
+  if (repos.message.getLastMessageDirection(phone) !== 'outbound' || repos.message.isLastOutboundByOperator(phone)) return false;
+  const lastOutbound = repos.message.getLastOutboundTextBody(phone);
+  return lastOutbound !== null && lastOutbound === repos.message.getLastOutboundBody(phone)
+    && isFollowupOffer(lastOutbound) && classifyConsentReply(text) === 'affirm';
+}
+
 /** Generous: a turn waits on the LLM, media and pacing delays, all individually time-boxed. */
 export const TURN_DEADLINE_MS = 180_000;
 
@@ -1119,9 +1145,13 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
         if (!optOutRequest && await forwardBridgeMessage(repos, msg)) return;
         if (!optOutRequest && await notifyAssignedLineIfDormant(repos, msg)) return;
         if (!optOutRequest && await forwardPostHandoffMedia(repos, msg)) return;
-        // Bot is silenced for this customer (/stopbot). Persist the inbound so
-        // it stays visible in lead history, but never generate a bot reply.
-        if (!optOutRequest && repos.conversation.getMode(msg.from) === 'human_only') {
+        // Bot is silenced for this customer (/stopbot), or a teammate is mid-conversation
+        // and just moved to another chat (operator hold). Persist the inbound so it stays
+        // visible in lead history, but never generate a bot reply. An unanswered held
+        // message is still paged by the unanswered-inbound watchdog.
+        const silencedMode = repos.conversation.getMode(msg.from);
+        if (!optOutRequest && (silencedMode === 'human_only'
+          || (silencedMode === 'bot' && msg.type === 'text' && repos.conversation.isOperatorHeld(msg.from)))) {
           repos.message.addMessage({
             whatsapp_message_id: msg.id,
             customer_phone: msg.from,
@@ -1208,8 +1238,8 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
           const subscription = repos.followupSubscription.getByPhone(msg.from);
           const decision = subscription?.status === 'pending'
             ? classifyPendingConsentReply(msg.text, isConsentAskSuperseded(repos, msg.from, subscription))
-            : 'ambiguous';
-          if (subscription?.status === 'pending' && decision !== 'ambiguous') {
+            : acceptsUntrackedFollowupOffer(repos, msg.from, msg.text, subscription) ? 'affirm' : 'ambiguous';
+          if (decision !== 'ambiguous') {
             // The inbound is stored inside the same transaction as the decision so
             // the audit trail can never show a consent change without its message.
             repos.runInTransaction(() => {
@@ -1223,6 +1253,10 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                 created_at: new Date().toISOString(),
                 raw_json: null,
               });
+              if (subscription?.status !== 'pending') {
+                repos.followupSubscription.ensureExists(msg.from);
+                repos.followupSubscription.markAsked(msg.from, null);
+              }
               if (decision === 'affirm') {
                 repos.followupSubscription.affirm(msg.from, msg.id, 'customer_reply');
               } else {
@@ -1236,7 +1270,7 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                 decided_at: new Date().toISOString(),
                 inbound_message_id: msg.id,
                 source: 'customer_reply',
-                ask_cycle_key: consentCycleKey(subscription.consent_session),
+                ask_cycle_key: consentCycleKey(subscription?.consent_session ?? 1),
                 app_version: env.APP_VERSION,
               });
             });

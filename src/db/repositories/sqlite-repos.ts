@@ -512,7 +512,7 @@ export class SqliteConversationRepo implements ConversationRepository {
    */
   clearHandoff(phone: string): void {
     this.db.prepare(
-      "UPDATE conversations SET handed_off_at = NULL, conversation_mode = 'bot' WHERE customer_phone = ?"
+      "UPDATE conversations SET handed_off_at = NULL, conversation_mode = 'bot', operator_hold_until = NULL WHERE customer_phone = ?"
     ).run(phone);
   }
 
@@ -809,6 +809,15 @@ export class SqliteConversationRepo implements ConversationRepository {
     }
   }
 
+  setOperatorHold(phone: string, untilIso: string | null): void {
+    this.db.prepare('UPDATE conversations SET operator_hold_until = ? WHERE customer_phone = ?').run(untilIso, phone);
+  }
+
+  isOperatorHeld(phone: string, now: Date = new Date()): boolean {
+    const until = this.getByPhone(phone)?.operator_hold_until;
+    return until != null && Date.parse(until) > now.getTime();
+  }
+
   getSelectedExperienceId(phone: string): string | null {
     const row = this.db.prepare(
       'SELECT selected_experience_id FROM conversations WHERE customer_phone = ?'
@@ -959,6 +968,19 @@ export class SqliteMessageRepo implements MessageRepository {
        LIMIT ?`
     ).all(notBeforeIso, receivedBeforeIso, limit) as Array<{ id: number; customer_phone: string; created_at: string }>;
     return rows.map(row => ({ customerPhone: row.customer_phone, messageRowId: row.id, createdAt: row.created_at }));
+  }
+
+  isLastOutboundByOperator(phone: string): boolean {
+    const row = this.db.prepare(
+      "SELECT sender FROM messages WHERE customer_phone = ? AND direction = 'outbound' ORDER BY created_at DESC, id DESC LIMIT 1"
+    ).get(phone) as { sender: string | null } | undefined;
+    return row?.sender === 'operator';
+  }
+
+  hasOperatorMessageSince(phone: string, sinceIso: string): boolean {
+    return this.db.prepare(
+      "SELECT 1 FROM messages WHERE customer_phone = ? AND sender = 'operator' AND created_at >= ? LIMIT 1"
+    ).get(phone, sinceIso) !== undefined;
   }
 
   latestMessageId(phone: string): number | null {
@@ -2661,6 +2683,12 @@ export class SqliteTranscriptRepo implements TranscriptRepository {
         AND (? IS NULL OR m.created_at < ?)
       ORDER BY m.created_at ASC, m.id ASC
     `);
+    const photosStmt = this.db.prepare(`
+      SELECT sent_at AS at, theme_site_id AS site, theme_type AS theme, flow
+      FROM outbound_media
+      WHERE customer_phone = ? AND datetime(sent_at) >= datetime(?) AND (? IS NULL OR datetime(sent_at) < datetime(?))
+      ORDER BY sent_at ASC, id ASC
+    `);
     const llmRepo = new SqliteLlmRoutingRepo(this.db);
     const reportParams = { since: sinceIso, until: untilIso, excluded: JSON.stringify(excludedPhones) };
     const assignmentRows = this.db.prepare(`
@@ -2738,6 +2766,7 @@ export class SqliteTranscriptRepo implements TranscriptRepository {
         type: m.message_type,
         text: m.body ?? '',
         appVersion: m.app_version ?? null,
+        ...(m.direction === 'outbound' ? { sender: m.sender === 'operator' ? 'operator' as const : 'bot' as const } : {}),
         ...(m.reply_source ? { replySource: m.reply_source } : {}),
         ...(m.llm_model ? {
           llm: {
@@ -2792,6 +2821,7 @@ export class SqliteTranscriptRepo implements TranscriptRepository {
         entryTemperature: conv.entry_temperature,
         entryMarkerAt: conv.entry_marker_at,
         adReferralJson: conv.ad_referral_json,
+        photosSent: photosStmt.all(conv.customer_phone, sinceIso, untilIso, untilIso) as DayConversationSummary['photosSent'],
         firstSeenAt: conv.first_seen_at,
         lastActivityAt: conv.last_activity_at,
         messageCount: conv.message_count,

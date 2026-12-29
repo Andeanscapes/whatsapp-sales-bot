@@ -1027,3 +1027,10 @@ context: Opt-out phrasing is compliance-sensitive. Keep the rule owner-visible: 
 - Catalog: Chivor CORE/PRIME state that emerald-purchase accompaniment is BASIC-only (the bot claimed it for PRIME). Publish after the bot deploy.
 - Not changed, needs a decision: a price turn that also pages the team still ships no card (`outputPriceJustGiven` is false on handoff turns).
 - Scenario `plan-choice-tier-word-stores-plan` (ES + EN). Unit tests: `plan-card-selection`, `bot-mode-media-notice`, `bridge-alert-signals`, `quote-guard`, `team-validation-bridge`.
+
+## 2026-12-29 — 2.9.0 log audit
+
+- Observed: PRIME for one quoted at the vehicle price; a price for an invented group of 3; the bot talking over a teammate who alternated between two chats; "Gracias por la info. ¿Qué fechas hay?" closed with the farewell; "22 al 25 de enero" read as the 25; "8 personas adultas y 2 de 13 años" stored as 8; photo requests before a destination answered with the stall; allowed children told the trip might not suit them; a yes to the bot's own "¿te aviso cuando salgan?" never recorded; promised emails and month checks that paged nobody.
+- Change (engine): invariant 18 transport and invented-group rules, groups of 9–10 quoted, 30-minute operator hold, whole-message weak closes, date ranges, minors by age, autocorrected plan names after a CORE/PRIME question, one stray message does not switch the language, untracked follow-up offers, wider team-promise detector. The export now carries `sender` per outbound and `photosSent`.
+- Change (skill text): no held spots, no month reminders, no promised emails; the night is wherever CATALOGO says; no repeated question or follow-up opening; a retargeting return answers the price or dates when asked.
+- Tests: `log-audit-2-9-0.test.ts`; scenarios `group-of-9-quoted`, `child-12-answered-by-model`, `photos-ask-destination-first`, `retarget-price-asked-answered` (ES + EN).

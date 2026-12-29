@@ -101,7 +101,7 @@ These functions in `response-engine.ts` are allowed to run before or after the L
 - Past date detection → fixed reply
 - Wrong service nature → soft-close
 - Organizer contact share → alert
-- Large group (>maxGroupSizePerDate) → escalate
+- Large group: over `maxGroupSizePerDate` up to `maxQuotedPeople` → quote and alert; above it → escalate
 - Payment methods question in human_pending mode → public facts reply
 - Soft-close message detection → IG soft-close. Exception: after a quote, a cost objection without an explicit decline reaches the LLM with an `OBJECION DE PRECIO` RUNTIME cue listing only catalog-priced cheaper plans (another site only when cheaper than the active site's cheapest plan). The cue is state, never copy.
   - A repeated consult pause (`isReviewPause`) gets the `PAUSA CON RESUMEN YA ENVIADO` RUNTIME cue (no price, no summary; §T7 "una sola vez") only when the last two priced bot messages both quote the stored plan, and the inbound neither chooses/switches a plan nor asks a price. Not a pre-LLM intercept: the model still writes the reply.

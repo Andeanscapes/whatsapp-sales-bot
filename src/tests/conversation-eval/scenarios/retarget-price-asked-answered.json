@@ -1,0 +1,78 @@
+{
+  "id": "retarget-price-asked-answered",
+  "source": "2.9.0 log audit: a returning lead who asked the price got only the blocker question.",
+  "lang": "es",
+  "tags": [
+    "live",
+    "release-2.9.1"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "criteria": [
+    {
+      "id": "total",
+      "rule": "reply_must_match",
+      "patterns": [
+        "960[.,]000"
+      ],
+      "turn": 4,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "no-restart",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "soy .{0,30}cofundador|R01"
+      ],
+      "turn": 4,
+      "weight": 2,
+      "critical": true
+    },
+    {
+      "id": "one-question",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 4,
+      "weight": 1,
+      "critical": false
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hola, me interesa Chivor",
+      "mockReply": "¡Hola! ¿Viajarías solo, en pareja o en grupo?",
+      "replay": true,
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "Solo",
+      "mockReply": "Perfecto. ¿Buscas algo tranquilo o más completo?",
+      "replay": true,
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "El PRIME",
+      "mockReply": "PRIME, dos minas y cabalgata guiada. ¿Qué fecha tienes en mente?",
+      "replay": true,
+      "seedQualification": {
+        "people": 1,
+        "plan": "prime_2d1n_chivor"
+      },
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "R01 hola, ¿cuánto vale?",
+      "mockReply": "Para 1 persona, PRIME queda en *$960.000 COP*. ¿Qué fecha te sirve?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

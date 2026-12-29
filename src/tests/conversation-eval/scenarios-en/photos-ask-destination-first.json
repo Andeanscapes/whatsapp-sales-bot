@@ -1,0 +1,70 @@
+{
+  "id": "photos-ask-destination-first",
+  "source": "2.9.0 log audit: a photo request with two destinations on sale and none chosen got the fixed 'let me validate' reply.",
+  "lang": "en",
+  "tags": [
+    "live",
+    "release-2.9.1"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "criteria": [
+    {
+      "id": "asks-destination",
+      "rule": "reply_must_match",
+      "patterns": [
+        "Chivor[\\s\\S]*Coscuez|Coscuez[\\s\\S]*Chivor|destination"
+      ],
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "no-marker",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "\\[\\[\\s*FOTOS",
+        "here (?:they|you|are)"
+      ],
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "one-question",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 3,
+      "weight": 1,
+      "critical": false
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hello, I want some information",
+      "mockReply": "Hi! Are you travelling alone, as a couple or in a group?",
+      "replay": true,
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "As a couple",
+      "mockReply": "Great, the two of you. What draws you most to the trip?",
+      "replay": true,
+      "seedQualification": {
+        "people": 2
+      },
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "Do you have photos of the mine?",
+      "mockReply": "Sure, each destination has its own. Which would you like to see, Chivor or Coscuez?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}
