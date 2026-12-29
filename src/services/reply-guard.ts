@@ -1,6 +1,7 @@
 import type { Repositories } from '../db/repositories/index.js';
 import { logger } from '../config/logger.js';
 import { normalizeText } from './language-service.js';
+import { isPersonRequest, offersPerson } from './person-request.js';
 import type { FallbackReplies, Skills } from './skill-loader.js';
 import type { LeadPain } from '../db/repositories/types.js';
 import type { MergedQualification } from './types.js';
@@ -192,10 +193,17 @@ export function isCallRequest(text: string): boolean {
   // paged nobody while the bot pushed the plan question twice. "llamada" counts only as
   // something the customer waits for, never "¿hay señal para llamadas?".
   return /\b(?:llamame|llamenme|llamanos|me (?:pueden|puedes|podrian|podrias|puede) llamar|que me llamen|prefiero (?:una )?llamada|call me|give me a call|can you call|could you call)\b/.test(norm)
-    || /\b(?:hablar|comunicarme|comunicarnos|conversar|chatear) con (?:(?:un|una|uu|alguna|algun) )?(?:humano|humana|persona|asesor|asesora|agente)\b/.test(norm)
+    || isPersonRequest(text)
     || /\b(?:atent[oa]s?|espero|esperamos|pendiente) (?:a |de )?(?:para )?(?:una|la|su|tu) llamada\b/.test(norm)
-    || /\b(?:talk|speak|chat) (?:to|with) (?:a |an )?(?:human|real person|person|agent|someone)\b/.test(norm)
     || /\bme (?:llaman|llamas)(?:\s+(?:por favor|porfa|manana|hoy|luego|despues|mas tarde|al|a este))?\s*$/.test(norm);
+}
+
+/** "Sí" to the bot's own offer to bring a person into the chat. */
+export function acceptsPersonOffer(message: string, lastAssistantQuestion: string | null): boolean {
+  return lastAssistantQuestion != null
+    && normalizeText(message).split(' ').length <= 4
+    && SHORT_BOOKING_AFFIRMATION.test(normalizeText(message))
+    && offersPerson(lastAssistantQuestion);
 }
 
 /**

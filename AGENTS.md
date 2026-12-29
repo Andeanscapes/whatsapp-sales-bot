@@ -877,6 +877,18 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
     - Same prompt assembly, catalog, calculator and guards for every provider: a provider
       switch must not change any business rule. Never log `OPENAI_API_KEY`.
 
+20. **A customer who asks for a person gets one, and the bot never claims to be human**
+    (2026-12-29). `isPersonRequest` (a person, an advisor, or a refusal of the bot/AI, including
+    "No me interesa que me atienda IA") outranks the soft close; `backPersonRequest` enters
+    `human_pending` and pages `human_requested` on every engine path. The model writes the reply
+    from `PIDE UNA PERSONA` (no sale, no question) and stays brief on `ESPERA A UNA PERSONA` until
+    someone takes the chat. "¿Eres un bot?" alone (`asksIfBot`) pages nobody and is answered
+    honestly. "Hablar con una persona" is never a group of 1. Matching lives only in
+    `person-request.ts`; a lead waiting for a person is not `bookingPending`, so no reply says a
+    date is being validated. The voice examples in
+    `seller-personality.skill.md` §ASÍ ESCRIBE EL EQUIPO come from the team's own messages: no
+    facts in them, and no reply delay was added (owner: delays lost customers).
+
 ## Implementation phases (do in order)
 
 ### Phase 1 — Local skeleton

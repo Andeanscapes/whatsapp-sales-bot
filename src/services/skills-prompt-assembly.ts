@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import type { Skills } from './skill-loader.js';
 import { languageName, normalizeText } from './language-service.js';
 import { isBareAcknowledgment } from './reply-guard.js';
+import { asksIfBot, mentionsAssistant } from './person-request.js';
 import { substituteTokens } from './skill-loader.js';
 import type { CustomerContext } from './customer-context.js';
 import {
@@ -764,6 +765,8 @@ export interface AssembleSystemPromptInput {
    * Without this the model can read a bare "si" as a booking confirmation.
    */
   consentAcceptedThisTurn?: boolean;
+  /** `now`: the customer asks for a person this turn. `waiting`: they asked and nobody took the chat yet. */
+  personRequest?: 'now' | 'waiting' | null;
   /**
    * The customer postponed the decision after a quote and may be asked, once per
    * consent session, for permission to write later (§PERMISO-EN-CHAT).
@@ -880,10 +883,11 @@ function quotablePlans<T extends { duration?: string }>(plans: T[]): T[] {
  * a reply 37% of the time vs 47-52% under 350; plan menus dropped from 66% (200-249) to
  * 56% at 250+. Guidance only: no guard trims the model's text (invariant 8).
  */
+// quoteCaption 300 -> 285: the cap is 300 and live ES 2026-12-29 wrote 304.
 // priceNoPlan 420 -> 380 (live EN 2026-11-18: 404-char solo quote repeated the inclusions per plan; scenario caps are 390).
 // priceNoPlan 380 -> 350 for ES only, the slack EN already had (live ES 2026-11-29: couple quote ran
 // 335-387 against the 380 cue and hit 401 in CI); EN keeps 350/320 because its -30 offset is gone.
-export const REPLY_CHAR_LIMIT = { planOptions: 280, quote: 340, quoteCaption: 300, priceNoPlan: 350, siteQuestion: 320, siteQuestionWithAnswer: 380 } as const;
+export const REPLY_CHAR_LIMIT = { planOptions: 280, quote: 340, quoteCaption: 285, priceNoPlan: 350, siteQuestion: 320, siteQuestionWithAnswer: 380 } as const;
 
 type CatalogPlan = ReturnType<typeof getPlans>[number];
 
@@ -1616,7 +1620,10 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
         : !hasConcreteDate && !diagnosisTurn
           ? ' Sin fecha publicada que recomendar: di que el equipo verifica la disponibilidad; no prometas ni apartes cupo.'
           : '';
-      const sizeCue = diagnosisTurn || quotePhoto ? '' : ` Máximo ${REPLY_CHAR_LIMIT.quote} caracteres.`;
+      // English runs longer than the cue asks (live EN 2026-12-29: 399 chars, cap 390), the same
+      // reason priceNoPlan gives it 30 less.
+      const quoteLimit = lang === 'en' ? REPLY_CHAR_LIMIT.quote - 30 : REPLY_CHAR_LIMIT.quote;
+      const sizeCue = diagnosisTurn || quotePhoto ? '' : ` Máximo ${quoteLimit} caracteres.`;
       // The quoted sentence is copied verbatim, so it must be in the customer's
       // language: a Spanish-only sentence made English leads get Spanish quotes.
       // The sentence is copied verbatim, so its number format follows the language too: an
@@ -1856,7 +1863,7 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
   // answered in Spanish (live `language-switch-mid-chat`, 1/3).
   const replyCode = replyLanguage ?? lang;
   if (replyCode && replyCode !== 'es') {
-    runtime.push(`IDIOMA DE ESTA RESPUESTA: ${languageName(replyCode)}. Escribe todo el mensaje en ${languageName(replyCode)}, aunque las instrucciones de arriba estén en español.`);
+    runtime.push(`IDIOMA DE ESTA RESPUESTA: ${languageName(replyCode)}. Escribe todo el mensaje en ${languageName(replyCode)}, aunque las instrucciones de arriba estén en español.${replyCode === 'en' ? ' Los ejemplos de voz en español no se copian: ni "Dale", ni "Listo", ni "Claro"; en inglés abre con "Sure", "Got it" o directo con la respuesta.' : ''}`);
   }
   if (videoRequested && !proactiveMode) {
     const photoInstruction = galleryRequestThemes?.length ? '' : ' No ofrezcas fotos ni emitas marcadores de galería.';
@@ -1924,6 +1931,18 @@ export function assembleReplyPrompt(input: AssembleSystemPromptInput): {
     } else {
       runtime.push(`ACUSE DE CIERRE: este turno termina con punto. Una sola frase que ${input.availabilityPending ? 'aclare que el cupo sigue pendiente de confirmación por el equipo' : 'aclare el paso pendiente sin afirmar que el equipo ya lo está revisando'}. Quedan anuladas las instrucciones anteriores de formular preguntas o avanzar la venta. Sin pregunta, CTA, anticipo ni reserva.`);
     }
+  }
+  if (!proactiveMode && input.personRequest === 'now') {
+    // Live EN 2026-12-29: with "if they mentioned a bot" left to the model, "Are you a chatbot?
+    // I want to talk to a person" got no answer to the question.
+    const identityCue = mentionsAssistant(latestCustomerMessage ?? '')
+      ? ' Obligatorio, primera frase: reconoce sin rodeos que este WhatsApp lo atiende un asistente (en inglés, "an assistant answers this WhatsApp").'
+      : '';
+    runtime.push(`PIDE UNA PERSONA: el equipo ya fue avisado en este turno. Este bloque anula las demás instrucciones del turno: máximo dos frases cortas, sin venta, precio, fotos ni pregunta. Dile que claro, que ya le avisaste al equipo y que una persona sigue la conversación por este mismo chat. No des hora ni prometas llamada.${identityCue} Nunca digas que ya es una persona quien escribe.`);
+  } else if (!proactiveMode && asksIfBot(latestCustomerMessage ?? '')) {
+    runtime.push('PREGUNTA SI ES BOT: primera frase, sin rodeos y sin drama: este WhatsApp lo atiende un asistente de Andean Scapes y, si prefiere una persona del equipo, solo lo diga (en inglés, "an assistant answers this WhatsApp"). Nunca digas que eres humano ni que escribe una persona. Después solo una pregunta corta que retome la conversación. Este bloque anula QUOTE LOCK y las demás instrucciones del turno: sin precio, sin descripción del plan ni fotos.');
+  } else if (!proactiveMode && input.personRequest === 'waiting') {
+    runtime.push('ESPERA A UNA PERSONA: pidió una persona y el equipo ya fue avisado. Si pregunta algo, respóndelo en una o dos frases con CATALOGO/DATOS. Sin venta y sin pregunta final. No repitas el aviso si ya lo diste.');
   }
   if (runtime.length > 0) {
     parts.push('', '---', 'RUNTIME:', ...runtime);

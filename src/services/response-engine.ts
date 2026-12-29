@@ -56,6 +56,7 @@ import {
   isTransportObjectionMessage,
   isExplicitSalesDecline,
   isCallRequest,
+  acceptsPersonOffer,
   isPostQuoteDeferral,
   isDateReviewPause,
   isCupoOfferAccepted,
@@ -114,6 +115,7 @@ import { detectRequestedGalleryThemes, selectContextualImage } from './contextua
 import { assignLine, isReferralLine } from './lead-routing.js';
 import { MONTH_NAMES } from './constants.js';
 import { normalizeText } from './language-service.js';
+import { isPersonRequest } from './person-request.js';
 import { isVideoRequest, selectVideoLinks, unapprovedVideoUrls, videoLinkId } from './video-links.js';
 import { randomUUID } from 'node:crypto';
 import { customerRefFor } from './llm/llm-router.js';
@@ -1152,9 +1154,35 @@ function backTeamValidationPromise(
     : { ...output, shouldAlertOwner: true, ownerAlertType: 'reservation_handoff', teamValidationPromised: true };
 }
 
+/** The customer asks for a person, or says yes to the bot's offer of one. */
+function requestsPerson(repos: ProcessMessageInput['repos'], customerPhone: string, message: string): boolean {
+  return isPersonRequest(message) || acceptsPersonOffer(message, getLastAssistantQuestion(repos, customerPhone));
+}
+
+/**
+ * A customer who asks for a person always reaches the team, whatever path answered the turn:
+ * the lead enters `human_pending` and the assigned line is paged. Only state and the alert
+ * change. A lead a human already holds or an opted-out customer is left alone.
+ */
+function backPersonRequest(
+  repos: ProcessMessageInput['repos'],
+  customerPhone: string,
+  output: ProcessMessageOutput,
+): ProcessMessageOutput {
+  const mode = repos.conversation.getMode(customerPhone);
+  if ((mode !== 'bot' && mode !== 'human_pending') || repos.optOut.isOptedOut(customerPhone)) return output;
+  if (mode === 'bot') repos.conversation.setMode(customerPhone, 'human_pending');
+  const keepsOwnAlert = output.shouldAlertOwner && output.ownerAlertType != null
+    && output.ownerAlertType !== 'hot_lead' && output.ownerAlertType !== 'call_requested';
+  return keepsOwnAlert ? output : { ...output, shouldAlertOwner: true, ownerAlertType: 'human_requested' };
+}
+
 export async function processMessage(input: ProcessMessageInput): Promise<ProcessMessageOutput> {
   const turn: ReturningTurn = { retiredPlanUnmapped: false };
-  const coreOutput = backTeamValidationPromise(input.repos, input.customerPhone, await processMessageCore(input, turn));
+  // Read before the turn: the reply becomes the newest assistant message.
+  const personRequested = requestsPerson(input.repos, input.customerPhone, input.message);
+  const validated = backTeamValidationPromise(input.repos, input.customerPhone, await processMessageCore(input, turn));
+  const coreOutput = personRequested ? backPersonRequest(input.repos, input.customerPhone, validated) : validated;
   const output = withConversationState(input.repos, input.customerPhone, coreOutput);
   // The owner is told when a retired plan had no successor. The reply itself is the model's.
   if (turn.retiredPlanUnmapped && !output.ownerAlertType) {
@@ -1792,7 +1820,8 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   const targetedNegative = isTargetedNegative(message);
   const deferralAfterQuote = priceGivenBeforeTurn && isPostQuoteDeferral(message);
   const dateReviewPause = deferralAfterQuote && isDateReviewPause(message);
-  if (!hasSafetyOverride && isSoftCloseMessage(message) && !deliberationAfterQuote && !targetedNegative && !deferralAfterQuote) {
+  const personRequestedThisTurn = requestsPerson(repos, customerPhone, message);
+  if (!hasSafetyOverride && !personRequestedThisTurn && isSoftCloseMessage(message) && !deliberationAfterQuote && !targetedNegative && !deferralAfterQuote) {
     // Price objections with qualification data are recoverable: let the LLM
     // handle them instead of hard-closing with the IG soft-close.
     const hasQualData = dbQualification.personas != null || dbQualification.fecha != null || dbQualification.nombre != null;
@@ -1837,6 +1866,11 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     && !detectsReservationIntent(message);
   const reservationIntentOrConfirmation = !destinationAnswerOnly && !dateDeclined && isReservationIntentOrConfirmation(message, lastAssistantQuestion);
   const conversationMode = repos.conversation.getMode(customerPhone);
+  const waitsForPerson = conversationMode === 'human_pending'
+    && recentMessages.filter(m => m.role === 'user').slice(-6).some(m => isPersonRequest(m.content));
+  // A lead waiting for a person has no booking under validation: the fixed payment reply and
+  // the closing cues that say "we are checking your date" would be false.
+  const bookingPending = conversationMode === 'human_pending' && !waitsForPerson;
   const priceGivenAt = repos.conversation.getPriceGivenAt(customerPhone);
   const quotedBeforeTurn = priceGivenAt != null;
   const requestedDate = availabilityDay && !consentAnswerTurn && !hasSafetyOverride && isDynamicDataFresh()
@@ -1859,7 +1893,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   const notifyAvailabilityCheck = !!availabilityRequest;
   const depositQuestion = !consentAnswerTurn && isReservationDepositQuestion(message);
   const closeAcknowledgment = !consentAnswerTurn && quotedBeforeTurn
-    && (conversationMode === 'human_pending' || (lastAssistantQuestion != null && matchesCloseCtaQuestion(lastAssistantQuestion)))
+    && (bookingPending || (lastAssistantQuestion != null && matchesCloseCtaQuestion(lastAssistantQuestion)))
     && (/^(?:entiendo|entendido|i understand|understood|got it)$/.test(normalizeText(message)) || /^\?{2,}$/.test(message.trim()));
 
   const galleryShown = hasShownLlmGallery(repos, customerPhone);
@@ -1902,7 +1936,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     };
   }
 
-  if (!hasSafetyOverride && !depositQuestion && !isPlanPaused(activeExperience, typeof dbQualification.plan === 'string' ? dbQualification.plan : null) && conversationMode === 'human_pending' && isPaymentQuestionOnly(message)) {
+  if (!hasSafetyOverride && !depositQuestion && !isPlanPaused(activeExperience, typeof dbQualification.plan === 'string' ? dbQualification.plan : null) && bookingPending && isPaymentQuestionOnly(message)) {
     const facts = getPublicPaymentFactsForPlan(skills, activeExperience, typeof dbQualification.plan === 'string' ? dbQualification.plan : null);
     const reply = skills.fallbackReplies[lang].humanPendingPaymentAck
       .replaceAll('{{methods}}', formatMethods(facts.methodNames, lang))
@@ -1924,7 +1958,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
 
   let isReEngagement = false;
   if (softClosedAt) {
-    if (hasSafetyOverride || isReEngagementMessage(message, entryMarker?.temperature, returningTurn) || galleryRequestedForReopen) {
+    if (hasSafetyOverride || personRequestedThisTurn || isReEngagementMessage(message, entryMarker?.temperature, returningTurn) || galleryRequestedForReopen) {
       isReEngagement = true;
       repos.conversation.clearSoftClosed(customerPhone);
     } else {
@@ -2268,6 +2302,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     && env.SEND_IMAGES_ENABLED && galleryImagesRemaining > 0 && galleryImageLimit() > 0
     ? findPlanBrochureImage(getDynamicPlanImages(skills), activeExperience.id, activePlanId)
     : undefined;
+  const personRequest = personRequestedThisTurn ? 'now' as const : waitsForPerson ? 'waiting' as const : null;
   const promptInput = {
     skills: planGallerySkills,
     lang,
@@ -2303,7 +2338,8 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
     requestedAvailabilityDate: consentAnswerTurn || !availabilityDay ? undefined : requestedDate,
     depositQuestion,
     closeAcknowledgment,
-    availabilityPending: conversationMode === 'human_pending',
+    availabilityPending: bookingPending,
+    personRequest,
     consentAcceptedThisTurn,
     inChatConsentAsk,
     dateReviewPause,
@@ -2396,7 +2432,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
   const reservationRequestNeedsNoQuestion = reservationRequestedThisTurn
     && collectedFields.nombre != null
     && collectedFields.transporte != null;
-  const advanceQuestionRequired = !consentAnswerTurn
+  const advanceQuestionRequired = !consentAnswerTurn && !personRequest
     && !closeAcknowledgment && !notifyAvailabilityCheck
     && !(depositQuestion && typeof safeCollected.plan === 'string' && quotedBeforeTurn && hasPublicPaymentFacts(skills))
     && !closeCtaAcceptedThisTurn
@@ -2902,7 +2938,7 @@ async function processMessageCore(input: ProcessMessageInput, turn: ReturningTur
 
   // `hasSafetyOverride` is not re-checked here: a safety override returns pre-LLM,
   // so this path only runs for normal LLM turns.
-  if (paymentQ && (pricePresented || conversationMode === 'human_pending')) {
+  if (paymentQ && (pricePresented || bookingPending)) {
     needsHumanEffective = true;
     finalScore = Math.max(hybrid.score, skills.salesStrategy.urgentLeadThreshold);
     repos.conversation.upsert(customerPhone, { lead_score: finalScore });

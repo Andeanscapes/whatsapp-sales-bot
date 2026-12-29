@@ -1034,3 +1034,12 @@ context: Opt-out phrasing is compliance-sensitive. Keep the rule owner-visible: 
 - Change (engine): invariant 18 transport and invented-group rules, groups of 9–10 quoted, 30-minute operator hold, whole-message weak closes, date ranges, minors by age, autocorrected plan names after a CORE/PRIME question, one stray message does not switch the language, untracked follow-up offers, wider team-promise detector. The export now carries `sender` per outbound and `photosSent`.
 - Change (skill text): no held spots, no month reminders, no promised emails; the night is wherever CATALOGO says; no repeated question or follow-up opening; a retargeting return answers the price or dates when asked.
 - Tests: `log-audit-2-9-0.test.ts`; scenarios `group-of-9-quoted`, `child-12-answered-by-model`, `photos-ask-destination-first`, `retarget-price-asked-answered` (ES + EN).
+
+## 2026-12-29 — Team voice, and a person when the customer wants one
+
+- Observed: six chats in the whole export noticed the bot. Causes: a repeated or form-like question (2), "Un 'sí' no me dice cuál de los tres" (1), long blocks (2), four messages at once (1). "No me interesa que me atienda IA" got the Instagram goodbye and paged nobody. The team writes a median of 12 words, the bot 47.
+- Change (skill text): §ASÍ ESCRIBE EL EQUIPO, a contrast table built from operator messages; length follows the customer; an ambiguous yes is interest, never corrected; machine-writing tells listed. Change (engine): invariant 20. English QUOTE LOCK cue is 30 characters shorter (399 against a 390 cap).
+- Found by the new scenarios: "¿un bot o una persona?" stored a group of 1 and quoted a couple for one traveller; English "are you a chatbot?" was dodged while the honesty rule was optional; Spanish "Dale" leaked into English.
+- Tests: `person-request.test.ts`; scenarios `ai-refusal-brings-person`, `bot-question-honest`, `ambiguous-yes-moves-forward` (ES + EN; the last two in the `pr` pack).
+- Review round: "¿siga con el equipo la validación del cupo?" + "sí" was read as asking for a person; a payment question after a person request claimed a date was being validated; "me atiende una persona", "I want a human" were missed. Matching moved to `person-request.ts`. The bot question now gets the honest line plus one short question, no quote. `quoteCaption` cue 300 -> 285.
+- Known flake, older than this change: `plan-selection-gallery` caption-length (cap 300). ES, 8 runs each: before, 1 hard fail and 6 runs with a retry; after, 0 and 4.

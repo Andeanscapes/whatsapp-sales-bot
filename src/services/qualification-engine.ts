@@ -1,6 +1,7 @@
 import type { Repositories } from '../db/repositories/index.js';
 import { extractCustomerContext } from './customer-context.js';
 import { normalizeText, detectLanguageOrNull, detectExplicitLanguageSwitch, detectAdOpenerLanguage, detectMessageLanguage, type SupportedLanguage } from './language-service.js';
+import { withoutPersonOnOurSide } from './person-request.js';
 import type { FallbackReplies } from './skill-loader.js';
 import type { MergedQualification } from './types.js';
 import { getEquivalentPlan, getPlans, getSites, getUnavailableSites, type ActiveExperience } from './product-registry.js';
@@ -997,7 +998,7 @@ export function extractBookingFields(text: string, experience?: ActiveExperience
   }
 
   // “Una sola moto” and “las dos motos o mejor solo en la …” count vehicles, not riders.
-  const partyText = text.replace(/\bsol[oa]\s+(?:motos?|carros?|veh[ií]culos?)\b|\b(?:motos?|carros?)\s+o\s+(?:mejor\s+)?solo\s+en\b/gi, '');
+  const partyText = withoutPersonOnOurSide(text).replace(/\bsol[oa]\s+(?:motos?|carros?|veh[ií]culos?)\b|\b(?:motos?|carros?)\s+o\s+(?:mejor\s+)?solo\s+en\b/gi, '');
   if (soloPattern.test(partyText) && plusOneOnly === null && !fields.collected_people && !ambiguousParty && !mixedAdultsAndChildren) {
     fields.collected_people = 1;
   }
@@ -1178,7 +1179,7 @@ export function contextAwareExtract(message: string, repos: Repositories, phone:
     // headcount. Without this, "Quiero el pasadía para 2" stored no people and no T3b close ran.
     const askedPeople = normQuestion != null && isGroupSizeQuestion(normQuestion);
     if (askedPeople) {
-      const people = extractPeopleFromReply(norm);
+      const people = extractPeopleFromReply(withoutPersonOnOurSide(norm));
       if (people != null) fields.collected_people = people;
     }
   }

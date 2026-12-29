@@ -1697,6 +1697,8 @@ export function enqueueInboundMessages(repos: Repositories, incoming: ExtractedM
                 ? 'Cotización bloqueada: la cifra del bot no coincide con el calculador. Revisa y cotiza a mano.'
                 : result.ownerAlertType === 'call_requested'
                   ? 'Pidió que lo llamen. Ya tenemos su número.'
+                  : result.ownerAlertType === 'human_requested'
+                  ? 'Pidió hablar con una persona. Toma el chat con /chat.'
                   : result.ownerAlertType === 'child_under_minimum_age'
                     ? 'Viaja un menor de la edad recomendada: el equipo evalúa el caso. Paga cupo completo.'
                     : result.teamValidationPromised

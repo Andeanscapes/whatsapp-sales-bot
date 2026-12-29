@@ -1,0 +1,62 @@
+{
+  "id": "ambiguous-yes-moves-forward",
+  "source": "EN twin of ambiguous-yes-moves-forward",
+  "tags": [
+    "humanness",
+    "live"
+  ],
+  "lang": "en",
+  "liveRuns": 1,
+  "minLiveScore": 80,
+  "criteria": [
+    {
+      "id": "does-not-correct-customer",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "(?:a|your|that) [\"“']?yes[\"”']? (?:doesn|does not|isn)|doesn'?t tell me|didn'?t (?:say|tell me)|which of the (?:three|two)|not sure which"
+      ],
+      "turn": 2,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "recommends-one",
+      "rule": "reply_must_match",
+      "patterns": [
+        "core|prime"
+      ],
+      "turn": 2,
+      "weight": 3
+    },
+    {
+      "id": "one-question",
+      "rule": "reply_must_match",
+      "patterns": [
+        "\\?\\s*\\S{0,3}\\s*$"
+      ],
+      "turn": 2,
+      "weight": 1
+    },
+    {
+      "id": "no-spanish-words",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "\\b(?:dale|listo|claro|vale)\\b"
+      ],
+      "turn": 2,
+      "weight": 3,
+      "critical": true
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hi, there are 2 of us and we want to go to Chivor. What plans do you have?",
+      "mockReply": "For Chivor there's CORE, one mine and a night at the hacienda, and PRIME, two mines and a horseback ride. Which one do you like more?",
+      "replay": true
+    },
+    {
+      "user": "Yes",
+      "mockReply": "Great. If you want more mine time I'd go with PRIME, it has two plus the ride. Does that one work for you?"
+    }
+  ]
+}
