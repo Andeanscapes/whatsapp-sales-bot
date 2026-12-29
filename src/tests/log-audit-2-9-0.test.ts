@@ -225,6 +225,8 @@ describe('reading the customer', () => {
     ['30-31 enero', '30 de enero'],
     ['somos 4 y el 14 de marzo', '14 de marzo'],
     ['el 14 de marzo', '14 de marzo'],
+    ['22 to 25 January', 'january 22'],
+    ['16 o 23 de enero', '23 de enero'],
   ])('%s starts on %s', (text, date) => {
     expect(extractBookingFields(text).collected_date).toBe(date);
   });
@@ -239,6 +241,13 @@ describe('reading the customer', () => {
     ['Somos 8 personas adultas y 2 de 13 años', 10],
     ['2 adultos y 1 de 8 años', 3],
     ['Voy con otra persona', 2],
+    ['Quiero ir con una amiga', 2],
+    ['Iría con un amigo', 2],
+    ['Voy a ir con otra persona', 2],
+    ['Voy con otra persona y mis 2 hijos', undefined],
+    ['Voy con una amiga y su novio', undefined],
+    ['Voy con una persona mayor y mi esposa', undefined],
+    ['We are 2 adults and 1 of 8 years', 3],
     ['2 adultos, 14 de marzo', 2],
   ])('%s is %i people', (text, people) => {
     expect(extractBookingFields(text).collected_people).toBe(people);
@@ -282,6 +291,7 @@ describe('fixed replies stay out of the way', () => {
   it('separates a payment question from a message that asks more', () => {
     expect(isPaymentQuestionOnly('¿Cómo puedo pagar?')).toBe(true);
     expect(isPaymentQuestionOnly('¿Cuáles son los medios de pago y cuánto es el anticipo?')).toBe(true);
+    expect(isPaymentQuestionOnly('¿Cómo pago y a qué hora salimos?')).toBe(false);
     expect(isPaymentQuestionOnly('¿Cómo pago? ¿A qué hora salimos?')).toBe(false);
     expect(isPaymentQuestionOnly('Ya hice el anticipo, ¿qué debo llevar?')).toBe(false);
   });
@@ -324,12 +334,17 @@ describe('promises reach a person', () => {
   it.each([
     'Queda anotado que el equipo comercial le escribe a ventas@example.com con tarifas netas.',
     'Listo, lo consulto con el equipo y te confirmo si se puede abrir una fecha en diciembre.',
+    'El 28 de noviembre lo valido con el equipo.',
     'Listo, lo reviso con el equipo para el 27 de marzo con 9 personas.',
   ])('pages the team: %s', reply => {
     expect(promisesTeamValidation(reply)).toBe(true);
   });
   it.each([
     '¿Quieres que lo revise con el equipo?',
+    'Dime la fecha y la valido con el equipo.',
+    'Para los 2, lo valido con el equipo cuando elijan.',
+    'Con la fecha definida, la valido con el equipo.',
+    'Si gustas, lo reviso con el equipo para marzo.',
     'El equipo valida el cupo de la que elijan.',
     'Con gusto. Cuando tengas la fecha, me escribes y la reviso con el equipo.',
     'Escríbenos al correo ventas@example.com si lo prefieres.',
@@ -346,10 +361,29 @@ describe('follow-up permission', () => {
   it.each([
     'Claro que sí, escríbame los datos de la cuenta para pagar el anticipo hoy mismo',
     'Sí, pero no me escriban más por este número, muchas gracias por todo',
+    'Sí claro, me avisas cuánto queda para cuatro personas en marzo',
+    'Sí, escríbame a qué hora sale el bus para llegar el sábado',
+    'Claro que sí, escríbame y me dice las fechas de marzo por favor',
+    'Sí claro, envíame fotos y me avisas el valor por aquí',
+    'Sí claro, escríbeme por aquí si puedo llevar a mi perro',
+    'Claro que sí, escríbame por aquí las fechas de marzo por favor',
+    'Sí claro, avísame novedades por aquí. ¿Tienen parqueadero?',
     'Sí, somos cuatro personas y queremos ir a la mina en marzo',
     'Claro, yo te escribo cuando tenga la fecha con mi pareja definida',
   ])('is not a yes: %s', text => {
     expect(classifyConsentReply(text)).not.toBe('affirm');
+  });
+
+  it('a sales question while an ask is pending stays a sales turn', async () => {
+    repos.conversation.upsert(PHONE, { language: 'es' });
+    stored('inbound', 'Hola', 5);
+    stored('outbound', '¿Te puedo escribir más adelante con novedades y fotos?', 4);
+    repos.followupSubscription.ensureExists(PHONE);
+    repos.followupSubscription.markAsked(PHONE, null);
+    mockComplete.mockResolvedValue(llm('Claro. ¿Qué plan les interesa?'));
+    await inbound(PHONE, 'Sí claro, me avisas cuánto queda para cuatro personas en marzo', 'sales-1');
+    expect(repos.followupSubscription.getByPhone(PHONE)?.status).not.toBe('active');
+    expect(repos.followupConsentGrant.latestCustomerDecision(PHONE)).toBeNull();
   });
 
   it('recognises an offer to write later, never an operational one', () => {

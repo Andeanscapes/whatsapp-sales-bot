@@ -328,7 +328,8 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       message, bot-written, subscription `unasked`): it is recorded through the same transaction and
       ledger, so the customer is not asked twice. Offers about a team answer or a spot never count.
       A bare "por favor" is a yes; a reply over 6 words is a yes only when it opens with a clear
-      yes, asks us to write, and carries no refusal or commercial object (`isLongContactGrant`).
+      yes, asks us to write news, photos or by this channel, and carries no question, sales detail,
+      refusal or commercial object (`isLongContactGrant`).
     - Consent-ask `cycle_key` is a session sequence (`c1`, `c2`…); recurring
       `cycle_key` is consent-scoped (`c1-r1`, `c2-r1`…), never `YYYY-MM` — a
       calendar key silently caps sends at one per month.

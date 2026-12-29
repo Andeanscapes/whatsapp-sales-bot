@@ -618,9 +618,9 @@ const TEAM_VALIDATION_PROMISE: readonly RegExp[] = [
   /\b(?:el|los) \d{1,2}(?: de [a-z]+)?(?: y (?:el )?\d{1,2}(?: de [a-z]+)?)? (?:lo|la|los|las) (?:confirma|valida|revisa|verifica) el equipo\b/,
   // Live 2026-12-21/27: "lo consulto con el equipo y te confirmo si se puede abrir una fecha en
   // diciembre", "lo reviso con el equipo para el 27 de marzo": nobody was paged.
-  // "Cuando tengas la fecha me dices y la reviso con el equipo" waits for the customer.
-  /(?<!\b(?:cuando|apenas me|si (?:me|te|le|les|quieres?|quieren|prefieres?|tienes?))\b.*)\b(?:consulto|reviso|valido|verifico|consultare|revisare) con el equipo\b/,
-  /\bi(?: a|'| wi)?ll (?:ask|check with) the team\b/,
+  // The sentence must name a day or month and not wait for the customer: "dime la fecha y la
+  // valido con el equipo" is a process line.
+  /^(?=.*\b(?:\d{1,2}|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b)(?!.*\b(?:cuando|apenas me|dime|digame|diganme|me dices|elige|elijan|si (?:me|te|le|les|quieres?|quieren|gustas?|gustan|prefieres?|tienes?))\b.*con el equipo)(?!.*con el equipo (?:cuando|apenas|si|en cuanto)\b).*\b(?:consulto|reviso|valido|verifico|consultare|revisare) con el equipo\b/,
   // Live 2026-12-22: an agency was promised an email with net rates that no person sent.
   /\b(?:el equipo(?: comercial)?|el area comercial) (?:ya )?(?:le|te|les) (?:escribe|escribira|envia|enviara|manda|mandara)\b.{0,80}\b(?:correo|email|mail)\b/,
   /\bthe (?:sales )?team will (?:email|write to) you\b/,
@@ -754,8 +754,10 @@ const OFFER_PAYMENT_DATA = /\bte\s+(?:env[ií]o|mando|paso|doy)\s+(?:(?:los?|las
 /** The message asks something besides how to pay ("¿cómo pago? y ¿a qué hora salimos?"). */
 export function isPaymentQuestionOnly(text: string): boolean {
   if (!isPaymentMethodsQuestion(text)) return false;
-  const parts = text.split(/[¿?!.\n]+|,\s*y\s+|\s+y\s+(?=(?:a |de )?(?:qu[eé]|cu[aá]\w*|c[oó]mo|d[oó]nde|si)\b)|\s+and\s+(?=(?:what|when|how|where|is|does)\b)/i)
-    .map(part => normalizeText(part).trim()).filter(Boolean);
+  // Normalized before the connector split: `\b` never matches after "é".
+  const parts = text.split(/[¿?!.,;\n]+/)
+    .flatMap(part => normalizeText(part).split(/(?:^|\s+)y\s+(?=(?:a |de )?(?:que|cua\w*|como|donde|si)\b)|(?:^|\s+)and\s+(?=(?:what|when|how|where|is|does)\b)/))
+    .map(part => part.trim()).filter(Boolean);
   return !parts.some(part => !isPaymentMethodsQuestion(part)
     && /\b(?:que|cual|cuales|cuanto|cuantos|cuanta|cuantas|como|donde|cuando|incluye|hay|puedo|podemos|puede|se puede|what|when|how|where|which|is|are|does|can)\b/.test(part));
 }

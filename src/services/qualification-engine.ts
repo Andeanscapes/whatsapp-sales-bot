@@ -262,9 +262,22 @@ function childAgesFromList(text: string): number[] | null {
   return ages;
 }
 
+// "mi papá, mi hijo y yo": a group the customer listed without a number.
+export const COMPANION = /\b(?:espos[oa]s?|novi[oa]s?|parejas?|hij[oa]s?|papas?|mamas?|padres?|madres?|herman[oa]s?|prim[oa]s?|ti[oa]s?|abuel[oa]s?|sobrin[oa]s?|suegr[oa]s?|cunad[oa]s?|amig[oa]s?|nin[oa]s?|wife|husband|partner|girlfriend|boyfriend|sons?|daughters?|kids?|child(?:ren)?|mom|dad|mother|father|parents?|brothers?|sisters?|friends?|cousins?)\b/g;
+
+// "voy con otra persona" is two travellers, unless the message names somebody else too.
+const PLUS_ONE = /\b(?:(?:voy|voy a ir|iria|viajo|viajaria|quiero ir|me gustaria ir) con (?:otr[oa]|una?|1) (?:persona|amig[oa])|otra persona y yo|yo y otra persona|with (?:one|another) (?:other )?(?:person|friend))\b(?! que\b)/;
+
+/** "voy con otra persona" → true; "voy con otra persona y mis 2 hijos" → false; no such phrase → null. */
+function isPlusOneOnly(normalized: string): boolean | null {
+  if (!PLUS_ONE.test(normalized)) return null;
+  const rest = normalized.replace(PLUS_ONE, ' ');
+  return rest.match(COMPANION) === null && !/\b(?:otr[oa]s?|mas personas|others?|more people)\b/.test(rest);
+}
+
 /** "8 personas adultas y 2 de 13 años": minors counted by age, with no child noun. */
 function minorsByAge(normalized: string): number[] | null {
-  const groups = [...normalized.matchAll(new RegExp(String.raw`\b${COUNT_TOKEN}\s+de\s+(\d{1,2})(?=\s+anos\b|\s+y\s+${COUNT_TOKEN}\s+de\s+\d{1,2}\s+anos\b)`, 'g'))]
+  const groups = [...normalized.matchAll(new RegExp(String.raw`\b${COUNT_TOKEN}\s+(?:de|of)\s+(\d{1,2})(?=\s+(?:anos|years?)\b|\s+(?:y|and)\s+${COUNT_TOKEN}\s+(?:de|of)\s+\d{1,2}\s+(?:anos|years?)\b)`, 'g'))]
     .map(match => ({ count: parseCountWord(match[1]), age: Number(match[2]) }));
   if (groups.length === 0 || groups.some(({ count, age }) => count == null || count > 10 || age >= 18)) return null;
   return groups.flatMap(({ count, age }) => Array.from({ length: count ?? 0 }, () => age));
@@ -857,6 +870,15 @@ export function extractBookingFields(text: string, experience?: ActiveExperience
   }
 
   if (!fields.collected_date) {
+    const rangeEn = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s*(-|–|and|to)\s*(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(january|february|march|april|may|june|july|august|september|october|november|december)\b/i);
+    if (rangeEn) {
+      const [first, last] = [Number(rangeEn[1]), Number(rangeEn[3])];
+      const joined = /^and$/i.test(rangeEn[2]) ? last === first + 1 : last > first;
+      if (first >= 1 && last <= 31 && joined) fields.collected_date = `${rangeEn[4]} ${first}`.toLowerCase();
+    }
+  }
+
+  if (!fields.collected_date) {
     // "28 noviembre" drops the "de"; store the canonical "28 de noviembre" so it is
     // a day-level date, not month-only discovery. Without "de" the number must open
     // the clause or follow "el": "somos 2 noviembre" is a group size, not a day.
@@ -966,16 +988,17 @@ export function extractBookingFields(text: string, experience?: ActiveExperience
   }
 
   // "Empareja por ahora" (live 2026-11-18) is "en pareja" typed together.
-  const couplePattern = /\b(?:couple|pareja|empareja|enpareja|dos personas|2 personas|dos pilotos|mi esposo y yo|mi esposa y yo|mi novio y yo|mi novia y yo|mi pareja y yo|mi hija y yo|mi hijo y yo|mi (?:mam[aá]|madre|made) y yo|vamos dos|somos dos|somos 2|vamos 2|por ahora dos|(?:voy|ir[ií]a|viajo|viajar[ií]a|quiero ir|me gustar[ií]a ir)\s+con\s+(?:otra|una|1)\s+(?:persona|amig[oa])|otra persona y yo|yo y otra persona|with (?:one|another) (?:other )?(?:person|friend))\b/i;
+  const couplePattern = /\b(?:couple|pareja|empareja|enpareja|dos personas|2 personas|dos pilotos|mi esposo y yo|mi esposa y yo|mi novio y yo|mi novia y yo|mi pareja y yo|mi hija y yo|mi hijo y yo|mi (?:mam[aá]|madre|made) y yo|vamos dos|somos dos|somos 2|vamos 2|por ahora dos)\b/i;
   const soloPattern = /\b(?:sola|solo|voy sola|voy solo|ir[ií]a sola|ir[ií]a solo|yo sola|yo solo|una persona|1 persona|just me|only me|me alone|solo traveler)\b/i;
   const ambiguousParty = isAmbiguousPartyComparison(text);
-  if (couplePattern.test(text) && !fields.collected_people && !ambiguousParty && !mixedAdultsAndChildren) {
+  const plusOneOnly = isPlusOneOnly(normalized);
+  if ((couplePattern.test(text) || plusOneOnly) && !fields.collected_people && !ambiguousParty && !mixedAdultsAndChildren) {
     fields.collected_people = 2;
   }
 
   // “Una sola moto” and “las dos motos o mejor solo en la …” count vehicles, not riders.
   const partyText = text.replace(/\bsol[oa]\s+(?:motos?|carros?|veh[ií]culos?)\b|\b(?:motos?|carros?)\s+o\s+(?:mejor\s+)?solo\s+en\b/gi, '');
-  if (soloPattern.test(partyText) && !fields.collected_people && !ambiguousParty && !mixedAdultsAndChildren) {
+  if (soloPattern.test(partyText) && plusOneOnly === null && !fields.collected_people && !ambiguousParty && !mixedAdultsAndChildren) {
     fields.collected_people = 1;
   }
 

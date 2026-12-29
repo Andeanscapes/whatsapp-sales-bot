@@ -1,7 +1,7 @@
 import { addonGroupAmount, getPlans, getSites, type ActiveExperience } from './product-registry.js';
 import { ADDON_ID_PRIVATE_TRANSPORT } from './dynamic-data-service.js';
 import { calculatePerPersonEquivalent, calculatePriceQuote } from './pricing-calculator.js';
-import { extractCopAmounts } from './qualification-engine.js';
+import { COMPANION, extractCopAmounts } from './qualification-engine.js';
 import { normalizeText } from './language-service.js';
 
 /**
@@ -86,9 +86,6 @@ const TRANSPORT_WORD = /\b(?:transportes?|vehiculos?|camionetas?|traslados?|reco
 function mentionsTransport(text: string | undefined): boolean {
   return text != null && TRANSPORT_WORD.test(normalizeText(text));
 }
-
-// "mi papá, mi hijo y yo": a group the customer listed without a number.
-const COMPANION = /\b(?:espos[oa]s?|novi[oa]s?|parejas?|hij[oa]s?|papas?|mamas?|padres?|madres?|herman[oa]s?|prim[oa]s?|ti[oa]s?|abuel[oa]s?|sobrin[oa]s?|suegr[oa]s?|cunad[oa]s?|amig[oa]s?|nin[oa]s?|wife|husband|partner|girlfriend|boyfriend|sons?|daughters?|kids?|child(?:ren)?|mom|dad|mother|father|parents?|brothers?|sisters?|friends?|cousins?)\b/g;
 
 /** The customer wrote this group size, or listed the people who travel. */
 function isGroupGrounded(people: number, ctx: QuoteGuardContext): boolean {

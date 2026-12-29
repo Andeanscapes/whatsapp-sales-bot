@@ -304,21 +304,29 @@ export function isAskSupersededBy(later: readonly { direction: 'inbound' | 'outb
 // "escríbanos por aquí", "me avisas", "write me": the customer asks US to write.
 const INVITES_CONTACT = /\b(?:escrib(?:e|a|an|eme|ame|anme|enos|anos|annos)|avis(?:e|a|en|ame|eme|enme|anos|enos)|me (?:escribes?|escriben|escriba|avisas?|avisan)|nos (?:escribes?|escriben|avisas?|avisan)|(?:write|text|message) (?:me|us)|let (?:me|us) know)\b/;
 
+const NEWS_OR_CHANNEL = /\b(?:novedades|noticias|fotos?|promo\w*|mensajes?|por (?:aqui|aca|este|whatsapp|wasap)|al whatsapp|news|updates?|photos?|messages?|here|on whatsapp)\b/;
+const SALES_QUESTION = /\b(?:cuanto|cuantos|cuanta|cuantas|cual|cuales|donde|como|que (?:hora|dia|fecha|incluye|plan)|how|what|which|where)\b/;
+const SALES_DETAIL = /\b(?:fechas?|personas?|cupos?|disponib\w*|horarios?|itinerario|total|valor|vale|tarifas?|si (?:puedo|podemos|se puede|hay|tienen?)|if (?:i|we|there)|dates?|people|availab\w*|schedule|itinerary)\b/;
+
+
 /**
  * A long reply that opens with a clear yes and then asks us to write: "¡Claro que sí! Con
  * gusto, escríbanos por aquí con novedades y fotos…" (live 2026-12-28 was read as
- * ambiguous, so the customer was asked again). Any refusal, promise to write first or
- * commercial object keeps it ambiguous.
+ * ambiguous, so the customer was asked again). The request must name news, photos or this
+ * channel. Any question, sales detail, refusal, promise to write first or commercial object
+ * keeps it ambiguous: "sí claro, me avisas cuánto queda para cuatro" is a buying message.
  */
 function isLongContactGrant(text: string): boolean {
   const clauses = text.split(/[.!?¡¿,;\n]+/).map(clause => normalizeAffirmatives(normalize(clause))).filter(Boolean);
   const whole = clauses.join(' ');
+  if (/[?¿]/.test(text) || SALES_QUESTION.test(whole)) return false;
   if (DECLINE_ANYWHERE.some(phrase => containsPhrase(whole, phrase))) return false;
   if (CUSTOMER_WILL_CONTACT.test(whole) || COMMERCIAL_OBJECT_VETO.test(whole)) return false;
   // Greeting and our name may come first, never a sentence of content.
   const opening = clauses.slice(0, 3).findIndex(clause => AFFIRM.includes(clause));
   if (opening < 0 || clauses.slice(0, opening).some(clause => clause.split(' ').length > 3)) return false;
-  return clauses.slice(opening + 1).some(clause => INVITES_CONTACT.test(clause));
+  return clauses.slice(opening + 1).some(clause => INVITES_CONTACT.test(clause)
+    && NEWS_OR_CHANNEL.test(clause) && !SALES_DETAIL.test(clause));
 }
 
 export type ConsentDecision = 'affirm' | 'decline' | 'ambiguous';
