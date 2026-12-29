@@ -47,14 +47,14 @@
       "id": "asks-group",
       "rule": "reply_must_match",
       "patterns": [
-        "[^.!?\\n]*(?:alone|solo|by yourself|on your own|couple|partner|group)[^.!?\\n]*\\?"
+        "[^.!?\\n]*(?:alone|solo|by yourself|on your own|couple|partner|group|how many)[^.!?\\n]*\\?"
       ],
       "turn": 1,
       "weight": 2,
       "critical": true
     }
   ],
-  "source": "EN twin of c01-opener-price-anchor. Owner plan 2026-11-07: anchor removed; the opener asks the group, no price. Id kept for baseline continuity.",
+  "source": "EN twin of c01-opener-price-anchor. Owner plan 2026-11-07: anchor removed; the opener asks the group, no price. Id kept for baseline continuity. | 2.9.0: \"How many of you would be traveling?\" is a group question; accepted as in ad-opener-price-asked-solo/couple.",
   "lang": "en",
   "turns": [
     {

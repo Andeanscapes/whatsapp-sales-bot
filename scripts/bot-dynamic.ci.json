@@ -789,6 +789,9 @@
                   "url": "https://www.instagram.com/p/DTNu3O4Efj4/",
                   "description": "Como se vive la experiencia en Chivor, con noche en la Hacienda El Recuerdo."
                 }
+              ],
+              "notIncludedUnlessConfirmed": [
+                "Acompanamiento para compra de esmeraldas: solo en BASIC"
               ]
             },
             "prime_2d1n_chivor": {
@@ -882,6 +885,9 @@
                   "url": "https://www.instagram.com/p/DTNu3O4Efj4/",
                   "description": "Como se vive la experiencia en Chivor, con noche en la Hacienda El Recuerdo. En PRIME, ademas, son dos minas guiadas y cabalgata hasta la segunda mina."
                 }
+              ],
+              "notIncludedUnlessConfirmed": [
+                "Acompanamiento para compra de esmeraldas: solo en BASIC"
               ]
             }
           },

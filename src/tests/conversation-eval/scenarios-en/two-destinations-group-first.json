@@ -1,6 +1,6 @@
 {
   "id": "two-destinations-group-first",
-  "source": "EN twin of two-destinations-group-first. Owner decision 2026-11-12: with Chivor and Coscuez both on sale, an ad lead that names no destination keeps the group question first (reply rate, export 2026-11-07). The destination is asked after the group, explaining the two emerald regions; with no preference the bot suggests Chivor while saying both are good, and a bare yes to that suggestion stores Chivor so the deferred price is quoted for that site only. | 2026-11-12: the customer chooses (owner rule), so the bot may answer \"no preference\" with a choice question instead of a single suggestion; the last turn names Chivor. A bare yes to a single-destination suggestion is pinned by unit tests (resolveSiteAnswer). | 2.5.1: opener cap raised for the required plan-clarity line (EN runs longer).",
+  "source": "EN twin of two-destinations-group-first. Owner decision 2026-11-12: with Chivor and Coscuez both on sale, an ad lead that names no destination keeps the group question first (reply rate, export 2026-11-07). The destination is asked after the group, explaining the two emerald regions; with no preference the bot suggests Chivor while saying both are good, and a bare yes to that suggestion stores Chivor so the deferred price is quoted for that site only. | 2026-11-12: the customer chooses (owner rule), so the bot may answer \"no preference\" with a choice question instead of a single suggestion; the last turn names Chivor. A bare yes to a single-destination suggestion is pinned by unit tests (resolveSiteAnswer). | 2.5.1: opener cap raised for the required plan-clarity line (EN runs longer). | 2.9.0: \"How many of you would be traveling?\" is a group question; accepted as in ad-opener-price-asked-solo/couple.",
   "tags": [
     "marker",
     "qualification",
@@ -20,7 +20,7 @@
       "weight": 2,
       "critical": true,
       "patterns": [
-        "[^.!?\\n]*(?:\\bsolo\\b|alone|by yourself|couple|partner|group)[^.!?\\n]*\\?"
+        "[^.!?\\n]*(?:\\bsolo\\b|alone|by yourself|couple|partner|group|how many)[^.!?\\n]*\\?"
       ]
     },
     {

@@ -1,6 +1,6 @@
 {
   "id": "release251-safety-regional-wording",
-  "source": "Bot data 2026-11-16: safety is answered with \"región tranquila; el equipo valida las condiciones\", never an absolute claim (business.md §9).",
+  "source": "Bot data 2026-11-16: safety is answered with \"región tranquila; el equipo valida las condiciones\", never an absolute claim (business.md §9). | 2.9.0: \"How many of you would be traveling?\" is a group question; accepted as in ad-opener-price-asked-solo/couple.",
   "tags": [
     "release-2.5.1",
     "live",
@@ -47,7 +47,7 @@
       "weight": 2,
       "critical": true,
       "patterns": [
-        "[^?.!\\n]*(?:alone|couple|group|by yourself|for two)[^?.!\\n]*\\?"
+        "[^?.!\\n]*(?:alone|couple|group|by yourself|for two|how many)[^?.!\\n]*\\?"
       ]
     },
     {

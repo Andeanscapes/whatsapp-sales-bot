@@ -1104,7 +1104,7 @@ function extractPeopleFromReply(text: string): number | null {
 /** The bot's question asks how many travel ("¿cuántas personas?", "¿solo, en pareja o en grupo?"). */
 export function isGroupSizeQuestion(question: string): boolean {
   const norm = normalizeText(question);
-  return /cu[aá]ntas personas|cu[aá]ntos ser[ií]an|how many people/i.test(norm)
+  return /cu[aá]ntas personas|cu[aá]ntos ser[ií]an|how many (?:people|of you|travelers|travellers)\b/i.test(norm)
     || /sol[oa]s?\b.{0,40}\bpareja|pareja.{0,40}\bgrupo|\balone\b.{0,40}\bcouple|\bcouple\b.{0,40}\bgroup|just you.{0,40}\b(?:couple|group)/i.test(norm);
 }
 
