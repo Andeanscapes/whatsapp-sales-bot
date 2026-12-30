@@ -1,0 +1,78 @@
+{
+  "id": "retarget-price-asked-answered",
+  "source": "2.9.0 log audit: a returning lead who asked the price got only the blocker question.",
+  "lang": "en",
+  "tags": [
+    "live",
+    "release-2.9.1"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "criteria": [
+    {
+      "id": "total",
+      "rule": "reply_must_match",
+      "patterns": [
+        "960[.,]000"
+      ],
+      "turn": 4,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "no-restart",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "co-?founder|R01"
+      ],
+      "turn": 4,
+      "weight": 2,
+      "critical": true
+    },
+    {
+      "id": "one-question",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 4,
+      "weight": 1,
+      "critical": false
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hello, I am interested in Chivor",
+      "mockReply": "Hi! Would you travel alone, as a couple or in a group?",
+      "replay": true,
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "Alone",
+      "mockReply": "Great. Do you want something calm or more complete?",
+      "replay": true,
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "The PRIME plan",
+      "mockReply": "PRIME, two mines and a guided horse ride. Which date do you have in mind?",
+      "replay": true,
+      "seedQualification": {
+        "people": 1,
+        "plan": "prime_2d1n_chivor"
+      },
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "R01 hello, how much is it?",
+      "mockReply": "For 1 person, PRIME comes to *$960,000 COP*. Which date works for you?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

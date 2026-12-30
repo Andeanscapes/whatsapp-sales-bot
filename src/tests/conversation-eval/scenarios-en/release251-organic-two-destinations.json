@@ -1,6 +1,6 @@
 {
   "id": "release251-organic-two-destinations",
-  "source": "Organic leads (no marker, 18 chats in 2.4.0, 83% replied): they get the destination question, then two distinct experiences.",
+  "source": "Organic leads (no marker, 18 chats in 2.4.0, 83% replied): they get the destination question, then two distinct experiences. | 2.9.0: \"How many of you would be traveling?\" is a group question; accepted as in ad-opener-price-asked-solo/couple.",
   "tags": [
     "release-2.5.1",
     "live",
@@ -25,7 +25,7 @@
       "weight": 2,
       "critical": true,
       "patterns": [
-        "[^?.!\\n]*(?:alone|couple|group|by yourself|for two)[^?.!\\n]*\\?"
+        "[^?.!\\n]*(?:alone|couple|group|by yourself|for two|how many)[^?.!\\n]*\\?"
       ]
     },
     {

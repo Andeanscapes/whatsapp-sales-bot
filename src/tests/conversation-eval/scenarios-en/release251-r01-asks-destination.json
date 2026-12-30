@@ -1,6 +1,6 @@
 {
   "id": "release251-r01-asks-destination",
-  "source": "Owner 2026-11-16: R01 (culture videos, retargeting) runs on videos from both regions; the bot asks which experience before any price.",
+  "source": "Owner 2026-11-16: R01 (culture videos, retargeting) runs on videos from both regions; the bot asks which experience before any price. | 2.9.0: \"How many of you would be traveling?\" is a group question; accepted as in ad-opener-price-asked-solo/couple.",
   "tags": [
     "release-2.5.1",
     "live",
@@ -27,7 +27,7 @@
       "weight": 2,
       "critical": true,
       "patterns": [
-        "[^?.!\\n]*(?:alone|couple|group|by yourself|for two|someone)[^?.!\\n]*\\?"
+        "[^?.!\\n]*(?:alone|couple|group|by yourself|for two|someone|how many)[^?.!\\n]*\\?"
       ]
     },
     {

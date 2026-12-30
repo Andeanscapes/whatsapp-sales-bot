@@ -1,6 +1,7 @@
 import { addonGroupAmount, getPlans, getSites, type ActiveExperience } from './product-registry.js';
+import { ADDON_ID_PRIVATE_TRANSPORT } from './dynamic-data-service.js';
 import { calculatePerPersonEquivalent, calculatePriceQuote } from './pricing-calculator.js';
-import { extractCopAmounts } from './qualification-engine.js';
+import { COMPANION, extractCopAmounts } from './qualification-engine.js';
 import { normalizeText } from './language-service.js';
 
 /**
@@ -23,12 +24,16 @@ export interface QuoteGuardContext {
   customerAmounts?: number[];
   /** Add-ons the customer accepted: "total con la noche" becomes a valid figure. */
   addonIds?: string[];
+  /** Recent customer texts: a priced group of 3+ must come from them or from `peopleCounts`. */
+  customerTexts?: string[];
 }
 
 export interface QuoteMismatch {
   amount: number;
   planId: string | null;
   people: number | null;
+  /** The figure is priced for a group size nobody gave: the size is the open question. */
+  unverifiedGroup?: boolean;
 }
 
 const COUNT_WORDS: Record<string, number> = {
@@ -39,7 +44,7 @@ const COUNT = String.raw`(\d{1,2}|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|
 // "para 3", "for 4 people", "3 personas". Never "para el 14", "para 2 noches", "for 2 days",
 // nor a count of couples, adults or children (those are read below or not at all).
 const NOT_PEOPLE_AFTER = String.raw`(?!\s+(?:de|del|noches?|nights?|dias?|days?|horas?|hours?|minas?|mines?|am|pm|parejas?|couples?|adult\w*|nin\w*|kids?|child\w*|hij\w*))`;
-const PEOPLE_COUNT = new RegExp(String.raw`\b(?:para|for)\s+${COUNT}\b${NOT_PEOPLE_AFTER}|\b${COUNT}\s+(?:personas?|viajeros?|people|persons?|travell?ers?|pax)\b`, 'g');
+const PEOPLE_COUNT = new RegExp(String.raw`\b(?:para|for)\s+(?:l[oa]s\s+|the\s+)?${COUNT}\b${NOT_PEOPLE_AFTER}|\b${COUNT}\s+(?:personas?|viajeros?|people|persons?|travell?ers?|pax)\b`, 'g');
 const COUPLE_COUNT = new RegExp(String.raw`\b(?:${COUNT}|a)\s+(?:parejas?|couples?)\b`, 'g');
 /** Adults and children named apart: the count is the team's call, so the sentence binds no size. */
 const MIXED_GROUP = /\b(?:adult\w*|nin[oa]s?|kids?|child\w*|hij[oa]s?)\b/;
@@ -74,9 +79,42 @@ function namedIn(sentence: string, words: string[]): boolean {
   });
 }
 
+// Live 2026-12 "Para 1 persona, PRIME en $1.700.000" passed: the solo price is 960.000, but
+// the Bogotá vehicle also costs 1.700.000. Transport figures need the transport in the text.
+const TRANSPORT_WORD = /\b(?:transportes?|vehiculos?|camionetas?|traslados?|recogida|recogerl[oae]s?|recogemos|4x4 privad[oa]|private 4x4|desde bogota|from bogota|transfers?|transport\w*|vehicles?|pick\s?-?up|van)\b/;
+
+function mentionsTransport(text: string | undefined): boolean {
+  return text != null && TRANSPORT_WORD.test(normalizeText(text));
+}
+
+/** The customer wrote this group size, or listed the people who travel. */
+function isGroupGrounded(people: number, ctx: QuoteGuardContext): boolean {
+  if (people <= 2 || ctx.customerTexts === undefined || ctx.peopleCounts.includes(people)) return true;
+  return ctx.customerTexts.some(text => {
+    const norm = normalizeText(text);
+    const numbers = [...norm.matchAll(/\b(\d{1,2}|[a-z]+)\b/g)].map(match => COUNT_WORDS[match[1]] ?? Number.parseInt(match[1], 10));
+    const companions = new Set(norm.match(COMPANION) ?? []).size;
+    const adults = /\badult\w*\b/.test(norm);
+    return numbers.includes(people)
+      || companions >= 2
+      || (companions === 1 && (adults || /\b(?:y yo|and (?:i|me|myself))\b/.test(norm)))
+      // "8 personas adultas y 2 de 13 años"
+      || (adults && numbers.some((a, i) => numbers.some((b, j) => i < j && a + b === people)));
+  });
+}
+
+const CAPACITY = /\b(?:hasta|up\s+to|m[aá]ximo|maximum(?:\s+of)?|\d{1,2}\s*(?:-|–|a|to|y)\s*)\s*\d{1,2}\s+(?:personas?|pasajeros?|people|passengers?|pax)\b/gi;
+
+interface CalculatorFigures {
+  figures: number[];
+  /** Vehicle price and totals that include it: valid only where the text speaks of transport. */
+  transportFigures: number[];
+}
+
 /** Every figure the calculator can produce for one plan and one group size. */
-function figuresFor(exp: ActiveExperience, planId: string, people: number, depositPercent: number | null, addonIds: string[] = []): number[] {
+function figuresFor(exp: ActiveExperience, planId: string, people: number, depositPercent: number | null, addonIds: string[] = []): CalculatorFigures {
   const figures: number[] = [];
+  const transportFigures: number[] = [];
   // A group-priced add-on's price for this group is always quotable (the offer names it);
   // the plan + add-on total only once the customer accepted it.
   for (const item of exp.pricing.items) {
@@ -87,7 +125,7 @@ function figuresFor(exp: ActiveExperience, planId: string, people: number, depos
     // With and without private transport, like the plan totals below.
     for (const transportNeed of ['own', 'from_bogota'] as const) {
       const withAddons = calculatePriceQuote(exp, { planId, people, transportNeed, addonIds: offered })?.totalWithAddons;
-      if (withAddons != null) figures.push(withAddons);
+      if (withAddons != null) (transportNeed === 'own' ? figures : transportFigures).push(withAddons);
     }
   }
   for (const transportNeed of ['own', 'from_bogota'] as const) {
@@ -95,17 +133,18 @@ function figuresFor(exp: ActiveExperience, planId: string, people: number, depos
     if (!quote) continue;
     const totals = [quote.planTotal, ...(quote.total == null ? [] : [quote.total])];
     for (const total of totals) {
-      figures.push(total);
+      const target = total === quote.planTotal ? figures : transportFigures;
+      target.push(total);
       const equivalent = calculatePerPersonEquivalent(total, people);
-      if (equivalent) figures.push(equivalent.amount);
+      if (equivalent) target.push(equivalent.amount);
       if (depositPercent != null) {
         const deposit = Math.round(total * depositPercent / 100);
-        figures.push(deposit, total - deposit);
+        target.push(deposit, total - deposit);
       }
     }
-    if (quote.transportTotal != null) figures.push(quote.transportTotal);
+    if (quote.transportTotal != null) transportFigures.push(quote.transportTotal);
   }
-  return figures;
+  return { figures, transportFigures };
 }
 
 interface UnitPrices {
@@ -113,7 +152,7 @@ interface UnitPrices {
   solo: Set<number>;
   /** Couple totals and the group rate per traveller: never a one-traveller figure. */
   couple: Set<number>;
-  /** Add-on prices. */
+  /** Add-on prices, except the private transport (`figuresFor` returns it apart). */
   addon: Set<number>;
 }
 
@@ -124,6 +163,7 @@ function unitPrices(exp: ActiveExperience, planIds: ReadonlySet<string>): UnitPr
   for (const item of exp.pricing.items) {
     if (item.kind === 'addon') {
       if (item.planId && !planIds.has(item.planId)) continue;
+      if (item.role === 'transport' || item.id === ADDON_ID_PRIVATE_TRANSPORT) continue;
       for (const amount of [item.pricePerPerson, item.couplePrice]) if (amount != null) addon.add(amount);
       continue;
     }
@@ -209,12 +249,12 @@ export function findQuoteMismatches(reply: string, exp: ActiveExperience, ctx: Q
   const customerAmounts = new Set(ctx.customerAmounts ?? []);
   const replyCounts = countsIn(reply) ?? [];
   const allCounts = [...new Set([...ctx.peopleCounts, ...replyCounts])];
-  const cache = new Map<string, Set<number>>();
-  const figures = (planId: string, people: number): Set<number> => {
+  const cache = new Map<string, CalculatorFigures>();
+  const figures = (planId: string, people: number): CalculatorFigures => {
     const key = `${planId}:${people}`;
     let set = cache.get(key);
     if (!set) {
-      set = new Set(figuresFor(exp, planId, people, ctx.depositPercentFor(planId), ctx.addonIds));
+      set = figuresFor(exp, planId, people, ctx.depositPercentFor(planId), ctx.addonIds);
       cache.set(key, set);
     }
     return set;
@@ -223,7 +263,8 @@ export function findQuoteMismatches(reply: string, exp: ActiveExperience, ctx: Q
     calculatePriceQuote(exp, { planId, people, transportNeed: 'own' })?.planTotal ?? null;
 
   const mismatches: QuoteMismatch[] = [];
-  for (const sentence of sentencesOf(reply)) {
+  const sentences = sentencesOf(reply);
+  for (const [index, sentence] of sentences.entries()) {
     const amounts = extractCopAmounts(sentence);
     if (amounts.length === 0) continue;
     // Site: the one the sentence names, else the conversation's, else any.
@@ -237,6 +278,12 @@ export function findQuoteMismatches(reply: string, exp: ActiveExperience, ctx: Q
     const sentenceCounts = countsIn(sentence);
     // No size anywhere: only the catalog's own 1- and 2-traveller figures can be meant.
     const countScope = sentenceCounts && sentenceCounts.length > 0 ? sentenceCounts : allCounts.length > 0 ? allCounts : [1, 2];
+    // "hasta 4 personas", "1 a 4 personas" is what the vehicle carries, not the group.
+    const unverified = (countsIn(sentence.replace(CAPACITY, ' vehiculo ')) ?? []).find(people => !isGroupGrounded(people, ctx));
+    if (unverified !== undefined) {
+      mismatches.push({ amount: amounts[0], planId: planScope.length === 1 ? planScope[0] : null, people: unverified, unverifiedGroup: true });
+      continue;
+    }
     const units = unitPrices(exp, new Set(planScope));
 
     // A sentence about one traveller never carries a couple figure: live 2026-12-13 "Para 1
@@ -247,7 +294,12 @@ export function findQuoteMismatches(reply: string, exp: ActiveExperience, ctx: Q
     if (countScope.includes(1) || sentenceCounts === null) {
       for (const amount of units.solo) allowed.add(amount);
     }
-    for (const planId of planScope) for (const people of countScope) for (const amount of figures(planId, people)) allowed.add(amount);
+    const transportSentence = mentionsTransport(sentence) || mentionsTransport(sentences[index - 1]);
+    for (const planId of planScope) for (const people of countScope) {
+      const calculated = figures(planId, people);
+      for (const amount of calculated.figures) allowed.add(amount);
+      if (transportSentence) for (const amount of calculated.transportFigures) allowed.add(amount);
+    }
     for (const amount of customerFigures(sentence, customerAmounts)) allowed.add(amount);
     const gaps = gapAmounts(sentence);
     if (gaps.size > 0) {

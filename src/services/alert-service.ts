@@ -111,7 +111,7 @@ function fitAlert(body: string): string {
 }
 
 export async function sendAlert(request: AlertRequest, repos: Repositories): Promise<boolean> {
-  const alertType = request.intent === 'reservation_handoff' || request.intent === 'reservation_intent' || request.intent === 'payment_received' || request.intent === 'unsafe_reservation_blocked' || request.intent === 'policy_violation_blocked' || request.intent === 'media_marker_unhonoured' || request.intent === 'quote_mismatch_blocked' || request.intent === 'payment_superseded' || request.intent === 'system_error' || request.intent === 'dynamic_pricing_unavailable' || request.intent === 'call_requested' || request.intent === 'child_under_minimum_age' || request.intent === 'payment_receipt' || request.intent === 'handoff_unalerted'
+  const alertType = request.intent === 'reservation_handoff' || request.intent === 'reservation_intent' || request.intent === 'payment_received' || request.intent === 'unsafe_reservation_blocked' || request.intent === 'policy_violation_blocked' || request.intent === 'media_marker_unhonoured' || request.intent === 'quote_mismatch_blocked' || request.intent === 'payment_superseded' || request.intent === 'system_error' || request.intent === 'dynamic_pricing_unavailable' || request.intent === 'call_requested' || request.intent === 'human_requested' || request.intent === 'child_under_minimum_age' || request.intent === 'payment_receipt' || request.intent === 'handoff_unalerted'
     ? request.intent
     : request.score >= env.URGENT_LEAD_THRESHOLD ? 'urgent' : 'hot';
   const repeatableReservationAlert = alertType === 'reservation_handoff' || alertType === 'reservation_intent' || alertType === 'payment_received';

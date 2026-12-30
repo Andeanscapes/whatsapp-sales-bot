@@ -324,6 +324,12 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       what is coming ("si cuales?") or name the contact being authorised ("si claro
       escribeme"). Bare-emoji assent is `👍 👌 ✅` only: 🙏, 💪, 👏 and ❤️ are
       reactions, not permission to market.
+    - **A yes to the bot's own offer to write later is consent** (`isFollowupOffer`, only the newest
+      message, bot-written, subscription `unasked`): it is recorded through the same transaction and
+      ledger, so the customer is not asked twice. Offers about a team answer or a spot never count.
+      A bare "por favor" is a yes; a reply over 6 words is a yes only when it opens with a clear
+      yes, asks us to write news, photos or by this channel, and carries no question, sales detail,
+      refusal or commercial object (`isLongContactGrant`).
     - Consent-ask `cycle_key` is a session sequence (`c1`, `c2`…); recurring
       `cycle_key` is consent-scoped (`c1-r1`, `c2-r1`…), never `YYYY-MM` — a
       calendar key silently caps sends at one per month.
@@ -606,6 +612,9 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       `selectThemedImage`. Before this, a theme only one site had resolved to that
       site: a `[[FOTOS:kids]]` with no destination shipped three Chivor photos,
       because Coscuez has none. Single-site catalogs keep resolving without a site.
+    - **The ad's destination owns the photos until the customer chooses** (`adOpenerSite`, photos
+      only, never the prompt's site). With no destination at all, `FOTOS SIN DESTINO` makes the
+      model ask which one and a stray marker is stripped, never the fallback.
     - **Generic photo requests and wrong-site complaints use catalog themes.** A
       bounded generic request uses the selected plan's eligible `galleryTheme`, else
       the site's unrestricted fallback. Specific unknown subjects stay unresolved.
@@ -833,6 +842,12 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
     - A sentence that binds only one traveller never carries a couple figure (couple total or
       half-couple rate). Live 2026-12-13 "Para 1 persona … CORE en $950.000" passed because
       couple totals were allowed in every sentence.
+    - Transport figures (vehicle price, totals with it) are valid only when this or the previous
+      sentence speaks of transport: PRIME for one was quoted at the vehicle's 1.700.000.
+    - A priced group of 3+ must come from the customer (`isGroupGrounded`). A persistent invented
+      size sends `clarifyPeople`, not the generic fallback. "Hasta 4 personas" is capacity.
+    - 9–10 people (over `maxGroupSizePerDate`, within `maxQuotedPeople`) are quoted by the bot and
+      raise `large_group` without `human_pending`; 11+ stays with the team (owner 2026-12-29).
     - `/payment` never re-sends a pending link that no longer matches the current quote.
 
 19. **Every LLM call goes through the router; no service names a provider** (2026-12-15).
@@ -861,6 +876,18 @@ VPS (Ubuntu 24.04, Docker) → Node 24 + Fastify → Cloudflare Tunnel → Whats
       "served" apart; never attribute a fallback reply to the assigned arm.
     - Same prompt assembly, catalog, calculator and guards for every provider: a provider
       switch must not change any business rule. Never log `OPENAI_API_KEY`.
+
+20. **A customer who asks for a person gets one, and the bot never claims to be human**
+    (2026-12-29). `isPersonRequest` (a person, an advisor, or a refusal of the bot/AI, including
+    "No me interesa que me atienda IA") outranks the soft close; `backPersonRequest` enters
+    `human_pending` and pages `human_requested` on every engine path. The model writes the reply
+    from `PIDE UNA PERSONA` (no sale, no question) and stays brief on `ESPERA A UNA PERSONA` until
+    someone takes the chat. "¿Eres un bot?" alone (`asksIfBot`) pages nobody and is answered
+    honestly. "Hablar con una persona" is never a group of 1. Matching lives only in
+    `person-request.ts`; a lead waiting for a person is not `bookingPending`, so no reply says a
+    date is being validated. The voice examples in
+    `seller-personality.skill.md` §ASÍ ESCRIBE EL EQUIPO come from the team's own messages: no
+    facts in them, and no reply delay was added (owner: delays lost customers).
 
 ## Implementation phases (do in order)
 
@@ -1201,6 +1228,11 @@ without having seen a real exit code.
   customer message while the bot replies, a `human_only` lead always reaches someone, and
   the daily alert dedupe restarts at the close. "Sí" to the bot's availability offer and a
   receipt photo page the team. Notices and alerts only: none writes to the customer.
+- **Switching `/chat` holds the bot for 30 minutes** (owner 2026-12-29, `closeBridgeOnSwitch`).
+  Only when the teammate wrote in that session and the lead returns to `bot`; a chat opened to
+  read never silences it. `conversations.operator_hold_until`; while held, text is stored, the
+  teammate is told, and the unanswered watchdog still pages. `/chat` and `clearHandoff` clear it.
+  A stop request is always processed.
 - **A promise to validate with the team is always backed by the bridge** (owner 2026-12-14).
   Live 2026-12-13 a couple asked for "26 y 27 de diciembre" (unpublished); the bot wrote
   "Quedo validando… con el equipo" four times and nobody was paged: the date-check path
@@ -1242,7 +1274,8 @@ without having seen a real exit code.
   lives in catalog `agePolicy.notes`; a child announced after the group was stored joins
   it (`contextAwareExtract`), a reply giving anyone a free spot is a quote mismatch
   (`quote-guard`, invariant 18 retry-then-block), and a child under the catalog minimum
-  age raises `child_under_minimum_age`. Live 2026-12-13 a 4-year-old was quoted as free.
+  age raises `child_under_minimum_age`. Only that child gets the fixed reply; an allowed
+  age is answered by the model (`childSuitabilityBoundary` never fires at or above it). Live 2026-12-13 a 4-year-old was quoted as free.
 - **Any command that writes to a customer goes through `sendBridgeReply` /
   `sendBridgeMedia`.** They are the only senders that enforce pause, opt-out and the
   24h service window *and* persist the outbound. `/send` in single-line mode used a

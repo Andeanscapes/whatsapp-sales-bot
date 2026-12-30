@@ -1,6 +1,7 @@
 import type { Repositories } from '../db/repositories/index.js';
 import { logger } from '../config/logger.js';
 import { normalizeText } from './language-service.js';
+import { consultsOwnPerson, isPersonRequest, offersPerson } from './person-request.js';
 import type { FallbackReplies, Skills } from './skill-loader.js';
 import type { LeadPain } from '../db/repositories/types.js';
 import type { MergedQualification } from './types.js';
@@ -82,9 +83,17 @@ export function isTruncatedReply(reply: string): boolean {
     || (trimmed.split(' ').length <= 2 && trimmed.length > 0 && !/[.!?]$/.test(trimmed));
 }
 
+// Live 2026-12 "Gracias por la info. ¿Qué fechas hay en enero?", "¿es mucho camino?" and "si
+// no llego a las 9" closed the chat with the Instagram farewell. These words end a
+// conversation only when they are the whole message.
+const WEAK_CLOSE = String.raw`(?:gracias por la info|thank you for the info|es mucho|too much|suficiente|basta|no llego|no me da)`;
+const CLOSE_FILLER = String.raw`(?:ok|okay|listo|bueno|muchas|muy|amable|gracias|thanks|thank you|perfecto|entiendo|vale|hola|por ahora|con eso|ya|uy|no|pues|para mi|for me|para nosotros|that s|it s|eso)`;
+const WEAK_CLOSE_ONLY = new RegExp(String.raw`^(?:${CLOSE_FILLER}\s+)*${WEAK_CLOSE}(?:\s+${CLOSE_FILLER})*$`);
+
 export function isSoftCloseMessage(text: string): boolean {
   const norm = normalizeText(text);
-  return /\b(no gracias|por ahora no|no me interesa|dejemoslo|dejemoslo ahi|en otro momento|otra oportunidad|muy caro|esta caro|algo caro|me parece caro|se sale del presupuesto|no me alcanza|fuera de presupuesto|no tengo presupuesto|costoso|caro|gracias por la info|por el momento no|lo dejamos ahi|no por ahora|lo voy a pensar|mejor no|paso por ahora|lo dejo ahi|no es para mi|no es lo que busco|no me convence|no es lo que esperaba|muy costoso|carisimo|cuesta mucho|es mucho|se me va de presupuesto|no tengo esa plata|no llego|no me da|luego te contacto|luego te escribo|not now|not interested|too expensive|out of budget|not in my budget|thank you for the info|for now no|not for me|not what i expected|i'?ll pass|i'?ll think about it|too much|over budget|can'?t afford|i'?ll skip|i have to decline|no thanks anyway|thanks anyway|gracias de todos modos|gracias igual|gracias de todas formas|no quiero seguir|no quiero continuar|dejemoslo hasta a[hií]|no sigamos|no quiero m[aá]s|no insistas?|dej[aá]moslo as[ií]|lo dejamos hasta a[hií]|no quiero saber m[aá]s|basta|suficiente|para ya|don'?t want to continue|let'?s stop here|i'?d rather not|stop here please|no more please|quiero pausar|pausemos|pausar|want to pause|i want to pause|let'?s pause|take a pause|hold off|put this on hold|on hold)\b/i.test(norm);
+  if (WEAK_CLOSE_ONLY.test(norm.trim())) return true;
+  return /\b(no gracias|por ahora no|no me interesa|dejemoslo|dejemoslo ahi|en otro momento|otra oportunidad|muy caro|esta caro|algo caro|me parece caro|se sale del presupuesto|no me alcanza|fuera de presupuesto|no tengo presupuesto|costoso|caro|por el momento no|lo dejamos ahi|no por ahora|lo voy a pensar|mejor no|paso por ahora|lo dejo ahi|no es para mi|no es lo que busco|no me convence|no es lo que esperaba|muy costoso|carisimo|cuesta mucho|se me va de presupuesto|no tengo esa plata|luego te contacto|luego te escribo|not now|not interested|too expensive|out of budget|not in my budget|for now no|not for me|not what i expected|i'?ll pass|i'?ll think about it|over budget|can'?t afford|i'?ll skip|i have to decline|no thanks anyway|thanks anyway|gracias de todos modos|gracias igual|gracias de todas formas|no quiero seguir|no quiero continuar|dejemoslo hasta a[hií]|no sigamos|no quiero m[aá]s|no insistas?|dej[aá]moslo as[ií]|lo dejamos hasta a[hií]|no quiero saber m[aá]s|para ya|don'?t want to continue|let'?s stop here|i'?d rather not|stop here please|no more please|quiero pausar|pausemos|pausar|want to pause|i want to pause|let'?s pause|take a pause|hold off|put this on hold|on hold)\b/i.test(norm);
 }
 
 /**
@@ -184,10 +193,17 @@ export function isCallRequest(text: string): boolean {
   // paged nobody while the bot pushed the plan question twice. "llamada" counts only as
   // something the customer waits for, never "¿hay señal para llamadas?".
   return /\b(?:llamame|llamenme|llamanos|me (?:pueden|puedes|podrian|podrias|puede) llamar|que me llamen|prefiero (?:una )?llamada|call me|give me a call|can you call|could you call)\b/.test(norm)
-    || /\b(?:hablar|comunicarme|comunicarnos|conversar|chatear) con (?:(?:un|una|uu|alguna|algun) )?(?:humano|humana|persona|asesor|asesora|agente)\b/.test(norm)
+    || isPersonRequest(text)
     || /\b(?:atent[oa]s?|espero|esperamos|pendiente) (?:a |de )?(?:para )?(?:una|la|su|tu) llamada\b/.test(norm)
-    || /\b(?:talk|speak|chat) (?:to|with) (?:a |an )?(?:human|real person|person|agent|someone)\b/.test(norm)
     || /\bme (?:llaman|llamas)(?:\s+(?:por favor|porfa|manana|hoy|luego|despues|mas tarde|al|a este))?\s*$/.test(norm);
+}
+
+/** "Sí" to the bot's own offer to bring a person into the chat. */
+export function acceptsPersonOffer(message: string, lastAssistantQuestion: string | null): boolean {
+  return lastAssistantQuestion != null
+    && normalizeText(message).split(' ').length <= 4
+    && SHORT_BOOKING_AFFIRMATION.test(normalizeText(message))
+    && offersPerson(lastAssistantQuestion);
 }
 
 /**
@@ -356,6 +372,7 @@ export function isPartnerConsultPause(text: string): boolean {
 /** Customer needs time to coordinate with their group, but has not declined. */
 export function isReviewPause(text: string): boolean {
   return isPartnerConsultPause(text)
+    || consultsOwnPerson(text)
     || /\b(?:dejame|déjame)\s+(?:revisar|validar|confirmar)\b[\s\S]{0,80}\b(?:semana|grupo|familia|hij[oa]s?|children|kids)\b/i.test(text);
 }
 
@@ -608,6 +625,14 @@ const TEAM_VALIDATION_PROMISE: readonly RegExp[] = [
   /\bel equipo debe validar (?:la fecha|las fechas)\b/,
   // Reversed order (live 2026-12-14): "El 26 lo confirma el equipo".
   /\b(?:el|los) \d{1,2}(?: de [a-z]+)?(?: y (?:el )?\d{1,2}(?: de [a-z]+)?)? (?:lo|la|los|las) (?:confirma|valida|revisa|verifica) el equipo\b/,
+  // Live 2026-12-21/27: "lo consulto con el equipo y te confirmo si se puede abrir una fecha en
+  // diciembre", "lo reviso con el equipo para el 27 de marzo": nobody was paged.
+  // The sentence must name a day or month and not wait for the customer: "dime la fecha y la
+  // valido con el equipo" is a process line.
+  /^(?=.*\b(?:\d{1,2}|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b)(?!.*\b(?:cuando|apenas me|dime|digame|diganme|me dices|elige|elijan|si (?:me|te|le|les|quieres?|quieren|gustas?|gustan|prefieres?|tienes?))\b.*con el equipo)(?!.*con el equipo (?:cuando|apenas|si|en cuanto)\b).*\b(?:consulto|reviso|valido|verifico|consultare|revisare) con el equipo\b/,
+  // Live 2026-12-22: an agency was promised an email with net rates that no person sent.
+  /\b(?:el equipo(?: comercial)?|el area comercial) (?:ya )?(?:le|te|les) (?:escribe|escribira|envia|enviara|manda|mandara)\b.{0,80}\b(?:correo|email|mail)\b/,
+  /\bthe (?:sales )?team will (?:email|write to) you\b/,
   /\besas? fechas? (?:lo|la|las) (?:confirma|valida|revisa|verifica) el equipo\b/,
   /\bi(?: a|'| wi)?ll (?:check|confirm|validate) (?:it |that |this )?(?:with the team|the spot|availability)\b/,
   /\bi(?: a|')?m (?:checking|confirming|validating) (?:the spot|availability|it with the team|that with the team)\b/,
@@ -618,8 +643,10 @@ const TEAM_VALIDATION_PROMISE: readonly RegExp[] = [
 /** True when a statement in the reply promises that the team is validating the customer's date. */
 export function promisesTeamValidation(reply: string): boolean {
   return reply
-    .split(/(?<=[.!?\n])/)
+    .split(/(?<=[.!?\n])(?=\s|$)/)
     .filter(sentence => !/[?¿]/.test(sentence))
+    // An address is an email promise whatever its words.
+    .map(sentence => sentence.replace(/\S+@\S+/g, ' correo '))
     .map(sentence => normalizeText(sentence).replace(/\bi m\b/g, "i'm").replace(/\bi ll\b/g, "i'll"))
     .some(sentence => TEAM_VALIDATION_PROMISE.some(pattern => pattern.test(sentence)));
 }
@@ -732,6 +759,17 @@ const PAYMENT_URL = /\b(?:https?:\/\/)?(?:mpago\.la|mercadopago\.com(?:\.\w+)?|l
  * sales copy and must still be delivered.
  */
 const OFFER_PAYMENT_DATA = /\bte\s+(?:env[ií]o|mando|paso|doy)\s+(?:(?:los?|las?|el|mi)\s+)?(?:datos|n[uú]meros?|link|enlace|informaci[oó]n|info)\b[\s\S]{0,30}\b(?:de\s+pago|pago|nequi|mercado\s*pago|transferencia|cuenta|bancari)/i;
+
+/** The message asks something besides how to pay ("¿cómo pago? y ¿a qué hora salimos?"). */
+export function isPaymentQuestionOnly(text: string): boolean {
+  if (!isPaymentMethodsQuestion(text)) return false;
+  // Normalized before the connector split: `\b` never matches after "é".
+  const parts = text.split(/[¿?!.,;\n]+/)
+    .flatMap(part => normalizeText(part).split(/(?:^|\s+)y\s+(?=(?:a |de )?(?:que|cua\w*|como|donde|si)\b)|(?:^|\s+)and\s+(?=(?:what|when|how|where|is|does)\b)/))
+    .map(part => part.trim()).filter(Boolean);
+  return !parts.some(part => !isPaymentMethodsQuestion(part)
+    && /\b(?:que|cual|cuales|cuanto|cuantos|cuanta|cuantas|como|donde|cuando|incluye|hay|puedo|podemos|puede|se puede|what|when|how|where|which|is|are|does|can)\b/.test(part));
+}
 
 /**
  * Payment-detail leakage — phones, pay links, transfer instructions, or offers to

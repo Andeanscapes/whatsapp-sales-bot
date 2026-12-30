@@ -74,6 +74,8 @@ export function migrate(db: Database.Database): void {
   // while after /end, /chat on another lead or /returnbot (bridge_sessions rows are deleted).
   addColumnIfMissing(db, 'conversations', 'last_bridge_chat', 'TEXT');
   addColumnIfMissing(db, 'conversations', 'last_bridge_closed_at', 'TEXT');
+  // A teammate wrote to this lead and moved to another chat: the bot waits until then.
+  addColumnIfMissing(db, 'conversations', 'operator_hold_until', 'TEXT');
   // When the lead last entered human_pending: the alert safety net checks that the team
   // was paged after it. handed_off_at is not set by the bot's own handoff.
   addColumnIfMissing(db, 'conversations', 'human_pending_at', 'TEXT');
