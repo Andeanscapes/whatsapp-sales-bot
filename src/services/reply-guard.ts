@@ -1,7 +1,7 @@
 import type { Repositories } from '../db/repositories/index.js';
 import { logger } from '../config/logger.js';
 import { normalizeText } from './language-service.js';
-import { isPersonRequest, offersPerson } from './person-request.js';
+import { consultsOwnPerson, isPersonRequest, offersPerson } from './person-request.js';
 import type { FallbackReplies, Skills } from './skill-loader.js';
 import type { LeadPain } from '../db/repositories/types.js';
 import type { MergedQualification } from './types.js';
@@ -372,6 +372,7 @@ export function isPartnerConsultPause(text: string): boolean {
 /** Customer needs time to coordinate with their group, but has not declined. */
 export function isReviewPause(text: string): boolean {
   return isPartnerConsultPause(text)
+    || consultsOwnPerson(text)
     || /\b(?:dejame|déjame)\s+(?:revisar|validar|confirmar)\b[\s\S]{0,80}\b(?:semana|grupo|familia|hij[oa]s?|children|kids)\b/i.test(text);
 }
 

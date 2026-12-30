@@ -102,7 +102,8 @@ These functions in `response-engine.ts` are allowed to run before or after the L
 - Wrong service nature → soft-close
 - Organizer contact share → alert
 - Large group: over `maxGroupSizePerDate` up to `maxQuotedPeople` → quote and alert; above it → escalate
-- Payment methods question in human_pending mode → public facts reply
+- Payment methods question in human_pending mode → public facts reply, except while the customer waits for a person they asked for (`ESPERA A UNA PERSONA`): the model answers
+- Request for a person (`person-request.ts`) → `human_pending` + `human_requested` alert on every engine path; the model writes the reply from `PIDE UNA PERSONA`. "¿Eres un bot?" alone changes no state (`PREGUNTA SI ES BOT`). A customer who will check with their own companion is a pause, not a request (`consultsOwnPerson`)
 - Soft-close message detection → IG soft-close. Exception: after a quote, a cost objection without an explicit decline reaches the LLM with an `OBJECION DE PRECIO` RUNTIME cue listing only catalog-priced cheaper plans (another site only when cheaper than the active site's cheapest plan). The cue is state, never copy.
   - A repeated consult pause (`isReviewPause`) gets the `PAUSA CON RESUMEN YA ENVIADO` RUNTIME cue (no price, no summary; §T7 "una sola vez") only when the last two priced bot messages both quote the stored plan, and the inbound neither chooses/switches a plan nor asks a price. Not a pre-LLM intercept: the model still writes the reply.
 - Child suitability boundary

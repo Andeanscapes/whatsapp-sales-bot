@@ -17,6 +17,18 @@ const DECLINED_PERSON = new RegExp(
   'g',
 );
 
+/**
+ * The customer checks with someone on their own side: "déjame hablar con la persona con la que
+ * pienso ir" (live 2026-07-26). "La persona con la que hablé ayer" is ours, and so is "un asesor
+ * antes de pagar", so the plain "antes de" form needs "tengo que / voy a / déjame".
+ */
+const OWN_SIDE = new RegExp([
+  `\\b${TALK_ES} ${PERSON_ES} (?:(?:con (?:la|el) (?:que|cual)|con quien)(?: (?:yo|me|nos|pienso|pensamos|quiero|queremos|vamos a|voy a))* (?:ir|irme|viajar|viaj[oe]|viajamos|viajaria|voy|vamos|iria|iriamos)|que (?:me acompana\\w*|viaja(?:ria)? conmigo|va conmigo|iria conmigo)|(?:de|en) (?:mi(?! (?:idioma|lengua|pais))|nuestra|nuestro|casa|la familia))\\b`,
+  `\\b(?:tengo que|tenemos que|tendria que|debo|voy a|vamos a|dejame|dejeme) ${TALK_ES} (?:una persona|alguien) (?:antes de|primero)\\b`,
+  `\\b(?:talk|speak|chat) (?:to|with) (?:the |a )?(?:${PERSON_EN}|person) (?:at home|at work|(?:in|from) my(?! (?:own )?(?:language|country))|i (?:m |am )?(?:travel|traveling|travelling|going|go) with|(?:who is |that is |who s )?(?:traveling|travelling|going|coming) with me)\\b`,
+  `\\b(?:have to|need to|gotta|let me) (?:talk|speak|chat) (?:to|with) (?:someone|somebody) (?:before i|before we|first)\\b`,
+].join('|'), 'g');
+
 const PERSON_REQUEST = [
   new RegExp(`\\b(?:${TALK_ES}|${TRANSFER_ES}) ${PERSON_ES}\\b`),
   new RegExp(`\\b(?:me|nos) (?:(?:puede|pueden|podria|podrian) )?(?:${ANSWER_ES}|atender|responder|contestar|escribir)(?: por favor)? ${PERSON_ES}\\b`),
@@ -24,7 +36,7 @@ const PERSON_REQUEST = [
   new RegExp(`\\b${PERSON_ES} (?:real |de verdad |del equipo )?(?:que )?(?:me|nos) ${ANSWER_ES}\\b`),
   new RegExp(`\\b(?:puede|podria) ${PERSON_ES} (?:atenderme|responderme|contestarme|escribirme)\\b`),
   // Only the person itself: "un guía humano" and "un asesor de esmeraldas" are about the trip.
-  /\b(?:quiero|quisiera|prefiero|necesito|espero a|esperare a|me gustaria) (?:a )?(?:un|una) (?:humano|humana|persona real|persona de verdad|asesor|asesora)\b(?! (?:de|en|para)\b)/,
+  /\b(?:quiero|quisiera|prefiero|necesito|espero a|esperare a|me gustaria) (?:a )?(?:un|una) (?:humano|humana|persona real|persona de verdad|asesor|asesora)\b(?! (?:de|en)\b)/,
   /^(?:un |una |a )?(?:humano|humana|persona real|asesor|asesora|agente|human|real person|agent)(?: por favor| porfa| please)?$/,
   // "someone who has been there" is a reference request, not a handover.
   new RegExp(`\\b(?:talk|speak|chat) (?:to|with) ${PERSON_EN}\\b(?! (?:who|that)\\b)`),
@@ -55,16 +67,21 @@ export function asksIfBot(text: string): boolean {
  * request: the model answers that one honestly and keeps going.
  */
 export function isPersonRequest(text: string): boolean {
-  const norm = normalizeText(text).replace(DECLINED_PERSON, ' ').trim();
+  const norm = normalizeText(text).replace(DECLINED_PERSON, ' ').replace(OWN_SIDE, ' ').trim();
   return PERSON_REQUEST.some(pattern => pattern.test(norm));
+}
+
+/** The customer will check with their own companion or family: a pause, never a handover. */
+export function consultsOwnPerson(text: string): boolean {
+  return normalizeText(text).search(OWN_SIDE) >= 0 && !isPersonRequest(text);
 }
 
 /**
  * "¿Me puede atender una persona?" names us, not a traveller: it stored a group of 1 and the
- * couple was then quoted for one. "Para una persona" stays a headcount.
+ * couple was then quoted for one. Same for the person the customer will consult. "Para una persona" stays a headcount.
  */
 export function withoutPersonOnOurSide(text: string): string {
-  return isPersonRequest(text) || asksIfBot(text)
+  return isPersonRequest(text) || asksIfBot(text) || consultsOwnPerson(text)
     ? text.replace(/(?<!\b(?:para|somos|soy|voy)\s+)\b(?:una\s+(?:persona|humana|asesora|ia|m[aá]quina)|un\s+(?:bot|chatbot|robot|humano|asesor|agente))\b/gi, '')
     : text;
 }

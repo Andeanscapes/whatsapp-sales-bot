@@ -4,8 +4,8 @@ import { migrate } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repositories/index.js';
 import type { LlmClientInput, LlmResult } from '../services/llm/llm-client.js';
 import type { LeadAnalysis } from '../services/lead-analyzer.js';
-import { acceptsPersonOffer } from '../services/reply-guard.js';
-import { asksIfBot, isPersonRequest } from '../services/person-request.js';
+import { acceptsPersonOffer, isReviewPause } from '../services/reply-guard.js';
+import { asksIfBot, consultsOwnPerson, isPersonRequest } from '../services/person-request.js';
 import { isCommercialQualifiedLead } from '../services/meta-conversions.js';
 import { useAllSitesActive } from './helpers/all-sites-catalog.js';
 
@@ -70,6 +70,14 @@ describe('isPersonRequest', () => {
     'Can someone from your team contact me?',
     'I don\'t want to talk to a bot',
     'Can I talk to a real person?',
+    'necesito un asesor para reservar',
+    'quiero hablar con un asesor antes de pagar',
+    'quiero hablar con la persona con la que hablé ayer',
+    'voy a hablar con la persona con la que viajo, pero quiero hablar con un asesor',
+    'Can I speak to someone before I pay?',
+    'quiero hablar con alguien en mi idioma',
+    'I want to talk to someone in my language',
+    'quiero hablar con el encargado del grupo',
   ])('"%s" asks for a person', message => {
     expect(isPersonRequest(message)).toBe(true);
   });
@@ -94,6 +102,21 @@ describe('isPersonRequest', () => {
     'can I talk to someone who has been there?',
   ])('"%s" does not', message => {
     expect(isPersonRequest(message)).toBe(false);
+  });
+
+  it.each([
+    'Déjame hablar con la persona con la que pienso ir y le confirmo',
+    'voy a hablar con la persona con la que viajo',
+    'tengo que hablar con una persona antes de decidir',
+    'déjame hablar con alguien de mi familia',
+    'voy a comunicarme con el encargado de mi grupo',
+    'I need to talk to someone at home first',
+    'let me talk to a person I travel with',
+    'let me talk to the person I\'m going with',
+  ])('"%s" is a pause with their own people', message => {
+    expect(isPersonRequest(message)).toBe(false);
+    expect(consultsOwnPerson(message)).toBe(true);
+    expect(isReviewPause(message)).toBe(true);
   });
 
   it.each(['¿eres un bot?', 'Estoy hablando con un bot o con una persona', 'Era pa ver si es un bot', '¿eres una persona real?', 'am I talking to a bot?'])(
@@ -140,6 +163,17 @@ describe('a request for a person reaches the team', () => {
     await processMessage({ repos, customerPhone: PHONE, message: '¿y el almuerzo?' });
     expect(runtime()).not.toContain('ESPERA A UNA PERSONA');
   });
+
+  it.each(['voy a hablar con la persona con la que viajo', 'tengo que hablar con una persona antes de decidir'])(
+    '"%s" after a quote keeps the lead with the bot and the couple a couple', async message => {
+      repos.conversation.upsert(PHONE, { collected_people: 2, collected_plan: 'core_2d1n_chivor', price_given_at: new Date().toISOString() });
+      mockComplete.mockResolvedValue(llm('Claro, háblenlo con calma. ¿Hay algo que quieran tener claro antes?'));
+      const result = await processMessage({ repos, customerPhone: PHONE, message });
+      expect(result.shouldAlertOwner).toBe(false);
+      expect(repos.conversation.getMode(PHONE)).toBe('bot');
+      expect(Number(repos.conversation.getByPhone(PHONE)?.collected_people)).toBe(2);
+      expect(runtime()).not.toContain('PIDE UNA PERSONA');
+    });
 
   it('answers a closed lead who asks for a person', async () => {
     repos.conversation.upsert(PHONE, { soft_closed_at: new Date().toISOString() });
