@@ -148,12 +148,12 @@ describe('quote photo eligibility', () => {
     };
     const pair = assembleReplyPrompt(input);
     expect(pair.quotePhoto?.theme).toBe('hotel');
-    expect(pair.systemPrompt).toContain('Máximo 300 caracteres por párrafo');
+    expect(pair.systemPrompt).toContain('Máximo 285 caracteres por párrafo');
     expect(pair.systemPrompt).not.toContain('Máximo 340 caracteres.');
     const single = assembleReplyPrompt({ ...input, galleryImagesRemaining: 0 });
     expect(single.quotePhoto).toBeUndefined();
     expect(single.systemPrompt).toContain('Máximo 340 caracteres.');
-    expect(single.systemPrompt).not.toContain('Máximo 300 caracteres por párrafo');
+    expect(single.systemPrompt).not.toContain('Máximo 285 caracteres por párrafo');
     const media = skills.dynamicMedia!;
     const galleryImages = media.galleryImages.filter(image => image.siteId !== 'chivor' || image.type !== 'hotel');
     expect(assembleReplyPrompt({

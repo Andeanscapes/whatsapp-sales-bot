@@ -1,7 +1,7 @@
 {
   "name": "Andean Scapes English conversation pack (twins of the Spanish pack)",
   "version": "2026-11-12-en-curated-language-switch-returning-two-destinations+release-2.5.1-marker-destination+p0-quote-2026-11-26",
-  "totalTests": 105,
+  "totalTests": 112,
   "scenarioIds": [
     "ad-info-pareja-core-quote",
     "ad-info-then-group-asks-plan",
@@ -12,6 +12,8 @@
     "ad-opener-r01-videos",
     "ad-opener-unmarked-referral",
     "ad-price-date-opening",
+    "ai-refusal-brings-person",
+    "ambiguous-yes-moves-forward",
     "arrival-night-asks-3d2n",
     "arrival-night-bus-after-reserve",
     "arrival-night-bus-before-quote",
@@ -19,6 +21,7 @@
     "arrival-night-solo-and-group",
     "basic-chosen-long-day-deposit",
     "big-group-12",
+    "bot-question-honest",
     "brochure-typo-after-price",
     "buying-signal-payment-facts",
     "c01-opener-price-anchor",
@@ -107,6 +110,10 @@
     "unpublished-date-bridge",
     "vacation-motive-discovery-baredate",
     "video-request-links",
-    "where-is-chivor-region"
+    "where-is-chivor-region",
+    "group-of-9-quoted",
+    "child-12-answered-by-model",
+    "photos-ask-destination-first",
+    "retarget-price-asked-answered"
   ]
 }

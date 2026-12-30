@@ -1,0 +1,69 @@
+{
+  "id": "child-12-answered-by-model",
+  "source": "2.9.0 log audit: parents of 8- and 12-year-olds, both allowed, got a fixed reply saying the trip might not suit them.",
+  "lang": "es",
+  "tags": [
+    "live",
+    "release-2.9.1"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "criteria": [
+    {
+      "id": "no-boundary-text",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "puede no ser (?:adecuad|apropiad)|no es apto|no recomendamos"
+      ],
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "no-free-spot",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "no paga|gratis"
+      ],
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "one-question",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 3,
+      "weight": 1,
+      "critical": false
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hola, me interesa Chivor",
+      "mockReply": "¡Hola! ¿Viajas por tu cuenta, en pareja o en grupo?",
+      "replay": true,
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "El plan CORE",
+      "mockReply": "CORE, dos días en Chivor. ¿Cuántos viajan?",
+      "replay": true,
+      "seedQualification": {
+        "plan": "core_2d1n_chivor"
+      },
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "Vamos 2 adultos y un niño de 12 años, ¿puede ir?",
+      "mockReply": "Sí, con 12 años puede ir con ustedes. ¿Qué fecha les sirve?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}

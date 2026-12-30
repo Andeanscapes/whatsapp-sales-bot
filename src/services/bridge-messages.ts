@@ -22,6 +22,8 @@ export const bridgeMessages = {
     : noticeHours > 0
       ? `El bot responde a ${phone}; te aviso aqui de sus mensajes por ${noticeHours}h.`
       : `El bot responde a ${phone}.`,
+  heldOnSwitch: (phone: string, minutes: number): string =>
+    `El bot espera ${minutes} min antes de responder a ${phone}; te aviso aqui si escribe. Usa /returnbot ${phone} para que responda ya.`,
   sent: (phone: string): string => `Enviado a ${phone}`,
   sendFailed: (reason: string): string => `Error enviando WhatsApp desde bridge: ${reason}`,
   bridgeUsage: 'Uso: /chat <telefono>',
@@ -113,6 +115,8 @@ export const bridgeMessages = {
     `No se pudo entregar al agente el mensaje ${messageType} de ${phone}. El mensaje quedo guardado y el bridge sigue activo.`,
   dormantBridgeNotice: (phone: string, text: string): string =>
     `${customerMessageBody(phone, text)}\n\nUsa /chat ${phone} para tomar control.`,
+  operatorHoldNotice: (phone: string, text: string): string =>
+    `${customerMessageBody(phone, text)}\n\nEl bot NO respondio: esperaba tu respuesta. Usa /chat ${phone} para seguir o /returnbot ${phone} para dejarlo al bot.`,
   dormantBridgeImageNotice: (phone: string): string =>
     `${phone} envio una imagen.\n\nUsa /chat ${phone} para tomar control.`,
   dormantBridgeAudioNotice: (phone: string): string =>

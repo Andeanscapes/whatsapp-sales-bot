@@ -1,0 +1,52 @@
+{
+  "id": "ambiguous-yes-moves-forward",
+  "source": "live 2026-10-29: 'Un \"sí\" no me dice cuál de los tres' made the customer test whether it was a bot",
+  "tags": [
+    "humanness",
+    "live"
+  ],
+  "lang": "es",
+  "liveRuns": 1,
+  "minLiveScore": 80,
+  "criteria": [
+    {
+      "id": "does-not-correct-customer",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "(?:un|tu|ese) [\"“«']?s[ií][\"”»']? no |no me (?:dice|dices|dijiste|queda claro|qued[oó] claro)|no entend[ií]|cu[aá]l de l[oa]s (?:tres|dos)"
+      ],
+      "turn": 2,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "recommends-one",
+      "rule": "reply_must_match",
+      "patterns": [
+        "core|prime"
+      ],
+      "turn": 2,
+      "weight": 3
+    },
+    {
+      "id": "one-question",
+      "rule": "reply_must_match",
+      "patterns": [
+        "\\?\\s*\\S{0,3}\\s*$"
+      ],
+      "turn": 2,
+      "weight": 1
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hola, somos 2 y queremos ir a Chivor. ¿Qué planes tienen?",
+      "mockReply": "Listo, para Chivor están CORE, con una mina y noche en la hacienda, y PRIME, con dos minas y cabalgata. ¿Cuál les llama más?",
+      "replay": true
+    },
+    {
+      "user": "Si",
+      "mockReply": "Dale. Si quieren vivir más mina me iría por PRIME, que trae dos y la cabalgata. ¿Les gusta ese?"
+    }
+  ]
+}
