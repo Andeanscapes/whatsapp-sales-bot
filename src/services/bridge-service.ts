@@ -1,4 +1,5 @@
 import type { Repositories } from '../db/repositories/index.js';
+import type { BridgeSessionRow } from '../db/repositories/types.js';
 import { sendText, uploadMedia, sendImageId, sendVideoId, sendAudioId } from './whatsapp-client.js';
 import { isWithinServiceWindow } from './time-window-policy.js';
 import { bridgeMessages } from './bridge-messages.js';
@@ -37,6 +38,23 @@ export function isBridgeActive(repos: Repositories, customerPhone: string, now: 
     return false;
   }
 
+  return true;
+}
+
+/** How long the bot stays silent for a lead whose teammate moved to another chat mid-conversation. */
+export const OPERATOR_HOLD_MS = 30 * 60 * 1000;
+
+/**
+ * Closes the lead a chat was bridging because the teammate opened another one. Live
+ * 2026-12 the bot resumed at once and talked over a teammate alternating between two
+ * customers. If the teammate wrote in this session the bot waits `OPERATOR_HOLD_MS`; a
+ * chat that was only opened to read keeps the bot answering. Returns true when held.
+ */
+export function closeBridgeOnSwitch(repos: Repositories, session: BridgeSessionRow, now: Date = new Date()): boolean {
+  repos.bridgeSession.close(session.agentChatId);
+  repos.conversation.setMode(session.customerPhone, session.returnMode);
+  if (session.returnMode !== 'bot' || !repos.message.hasOperatorMessageSince(session.customerPhone, session.openedAt)) return false;
+  repos.conversation.setOperatorHold(session.customerPhone, new Date(now.getTime() + OPERATOR_HOLD_MS).toISOString());
   return true;
 }
 

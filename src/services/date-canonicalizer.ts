@@ -89,6 +89,15 @@ function monthFromToken(token: string): number {
   return MONTH_ABBREVIATIONS[norm] ?? monthNumber(norm);
 }
 
+/** Days in "26 y 27", and every day of a range: "22 al 25" is 22, 23, 24 and 25. */
+function daysNamed(dayList: string): number[] {
+  const days = new Set([...dayList.matchAll(/\d{1,2}/g)].map(match => Number(match[0])));
+  for (const range of dayList.matchAll(/(\d{1,2})(?:st|nd|rd|th)?\s*(?:al|a|-|to)\s*(?:el\s+|the\s+)?(?=(\d{1,2}))/g)) {
+    for (let day = Number(range[1]); day <= Number(range[2]); day += 1) days.add(day);
+  }
+  return [...days];
+}
+
 /**
  * Every concrete future day the text names with its month ("26 y 27 de diciembre",
  * "el 12 de diciembre", "January 9th and 16th"), as ISO dates. Month-only text and
@@ -103,8 +112,7 @@ export function extractRequestedDayDates(text: string, now: Date = new Date()): 
   const add = (dayList: string, monthToken: string, yearToken: string | undefined): void => {
     const month = monthFromToken(monthToken);
     if (month < 1) return;
-    for (const dayMatch of dayList.matchAll(/\d{1,2}/g)) {
-      const day = Number(dayMatch[0]);
+    for (const day of daysNamed(dayList)) {
       const passed = month < bogotaNow.month || (month === bogotaNow.month && day < bogotaNow.day);
       const year = yearToken ? Number(yearToken) : bogotaNow.year + Number(passed);
       if (year < bogotaNow.year || (year === bogotaNow.year && passed)) continue;

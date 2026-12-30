@@ -53,7 +53,7 @@
   "turns": [
     {
       "user": "Are you a chatbot? I want to talk to a person.",
-      "mockReply": "I handle this WhatsApp with the support of an assistant, and I follow every conversation. What would you like to know about the plan?",
+      "mockReply": "Yes, an assistant answers this WhatsApp. I've let the team know and a person will take over in this chat.",
       "expect": {
         "shouldSendReply": true
       }

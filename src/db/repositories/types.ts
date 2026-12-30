@@ -162,6 +162,9 @@ export interface ConversationRepository {
   setAssignment(phone: string, assignment: ConversationAssignment): void;
   getMode(phone: string): ConversationMode;
   setMode(phone: string, mode: ConversationMode): void;
+  /** Keeps the bot silent for this lead until `untilIso` (a teammate is mid-conversation). Null clears it. */
+  setOperatorHold(phone: string, untilIso: string | null): void;
+  isOperatorHeld(phone: string, now?: Date): boolean;
   getSelectedExperienceId(phone: string): string | null;
   setSelectedExperienceId(phone: string, experienceId: string): void;
   clearSelectedExperienceId(phone: string): void;
@@ -527,6 +530,10 @@ export interface UnansweredInbound {
 
 export interface MessageRepository {
   latestMessageId(phone: string): number | null;
+  /** True when a teammate wrote the newest outbound message. */
+  isLastOutboundByOperator(phone: string): boolean;
+  /** True when a teammate wrote to this customer at or after `sinceIso`. */
+  hasOperatorMessageSince(phone: string, sinceIso: string): boolean;
   addMessage(msg: StoredMessage): void;
   /**
    * Bot-mode conversations whose newest row is an inbound text received in
@@ -924,6 +931,7 @@ export interface ConversationRow {
   handed_off_at: string | null;
   last_bridge_chat: string | null;
   last_bridge_closed_at: string | null;
+  operator_hold_until: string | null;
   soft_closed_at: string | null;
   gallery_nudged_at: string | null;
   lead_pain: LeadPain | null;
@@ -1118,6 +1126,8 @@ export interface DayMessage {
   type: string;
   text: string;
   appVersion?: string | null;
+  /** Outbound only. Rows written before the `sender` column count as bot. */
+  sender?: 'operator' | 'bot';
   /** Outbound bot text only: 'llm' (model text) or 'fixed' (engine copy). Absent before attribution. */
   replySource?: 'llm' | 'fixed' | null;
   /** The model that wrote this outbound reply, when it came from an LLM. */
@@ -1202,6 +1212,8 @@ export interface DayConversationSummary {
   bookedAt: string | null;
   /** Inferred, see `inferNotBookedReason`. */
   notBookedReason: NotBookedReason | null;
+  /** Photos the customer received in this window (theme and site only, never the url). */
+  photosSent: Array<{ at: string; site: string | null; theme: string | null; flow: string }>;
   followUps: DayFollowUpSummary[];
   messages: DayMessage[];
 }

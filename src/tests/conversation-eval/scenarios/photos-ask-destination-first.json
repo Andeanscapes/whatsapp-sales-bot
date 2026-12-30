@@ -1,0 +1,70 @@
+{
+  "id": "photos-ask-destination-first",
+  "source": "2.9.0 log audit: a photo request with two destinations on sale and none chosen got the fixed 'let me validate' reply.",
+  "lang": "es",
+  "tags": [
+    "live",
+    "release-2.9.1"
+  ],
+  "liveRuns": 2,
+  "minLiveScore": 85,
+  "criteria": [
+    {
+      "id": "asks-destination",
+      "rule": "reply_must_match",
+      "patterns": [
+        "Chivor[\\s\\S]*Coscuez|Coscuez[\\s\\S]*Chivor|destino"
+      ],
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "no-marker",
+      "rule": "reply_must_not_match",
+      "patterns": [
+        "\\[\\[\\s*FOTOS",
+        "aqu[ií] (?:van|tienes|est[aá]n)"
+      ],
+      "turn": 3,
+      "weight": 3,
+      "critical": true
+    },
+    {
+      "id": "one-question",
+      "rule": "max_question_marks",
+      "max": 1,
+      "turn": 3,
+      "weight": 1,
+      "critical": false
+    }
+  ],
+  "turns": [
+    {
+      "user": "Hola, quiero información",
+      "mockReply": "¡Hola! ¿Viajas por tu cuenta, en pareja o en grupo?",
+      "replay": true,
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "En pareja",
+      "mockReply": "Perfecto, en pareja. ¿Qué les llama más la atención del plan?",
+      "replay": true,
+      "seedQualification": {
+        "people": 2
+      },
+      "expect": {
+        "shouldSendReply": true
+      }
+    },
+    {
+      "user": "¿Tienes fotos de la mina?",
+      "mockReply": "Claro, cada destino tiene las suyas. ¿Cuál quieres ver, Chivor o Coscuez?",
+      "expect": {
+        "shouldSendReply": true
+      }
+    }
+  ]
+}
